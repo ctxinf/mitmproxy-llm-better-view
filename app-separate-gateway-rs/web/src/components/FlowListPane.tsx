@@ -1,0 +1,914 @@
+import React, { useEffect, useRef, useState } from "react";
+import type {
+  DisplayFieldId,
+  DisplayLayout,
+  Facets,
+  Flow,
+  GroupMode,
+  Route,
+  Standard,
+  StandardFilter,
+} from "../types";
+import { labels } from "../types";
+import type { TimeGroup } from "../grouping";
+import { formatAdaptiveTimestamp, formatDateTime, relativeTime } from "../grouping";
+import { useLocalStorageState } from "../hooks";
+import { ClientBadge } from "./ClientBadge";
+import { ProviderIcon } from "./ProviderIcon";
+import { RoleBadge } from "./llm/shared/RoleBadge";
+
+type TimePreset = "all" | "15m" | "1h" | "24h" | "3d" | "7d" | "30d" | "range";
+
+const TIME_PRESETS: { id: TimePreset; label: string; minutes: number | null }[] = [
+  { id: "all", label: "All", minutes: null },
+  { id: "15m", label: "15m", minutes: 15 },
+  { id: "1h", label: "1h", minutes: 60 },
+  { id: "24h", label: "24h", minutes: 1440 },
+  { id: "3d", label: "3d", minutes: 1440 * 3 },
+  { id: "7d", label: "7d", minutes: 1440 * 7 },
+  { id: "30d", label: "30d", minutes: 1440 * 30 },
+];
+
+const FIELD_LABELS: Record<DisplayFieldId, string> = {
+  time: "Timestamp",
+  icon: "Provider icon",
+  client: "Client tool",
+  host: "Host",
+  model: "Model name",
+  key: "Masked API key",
+  path: "Method & path",
+  ago: "Relative time (ago)",
+  preview: "Message preview",
+};
+
+function toLocalInputValue(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function formatDuration(flow: Flow): string {
+  if (!flow.finished) return flow.state === "pending" ? "…" : flow.state;
+  const ms = Math.max(0, flow.finished - flow.started);
+  if (ms < 1000) return `${ms}ms`;
+  return `${(ms / 1000).toFixed(1)}s`;
+}
+
+export function flowStatusClass(flow: Flow): string {
+  if (flow.error || (flow.status !== null && flow.status >= 400)) return "is-bad";
+  if (flow.status !== null && flow.status >= 300) return "is-warn";
+  if (flow.state === "pending") return "is-pending";
+  if (flow.status !== null && flow.status < 300) return "is-good";
+  return "";
+}
+
+export function buildRouteMapping(flow: Flow, routeMap: Map<string, Route>) {
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const route = routeMap.get(flow.route);
+  let suffix = flow.path;
+  let remoteUrl = `https://${flow.host}${flow.path}`;
+
+  if (route?.upstream) {
+    try {
+      const u = new URL(route.upstream);
+      const basePath = u.pathname.replace(/\/$/, "");
+      if (basePath && flow.path.startsWith(basePath)) {
+        suffix = flow.path.slice(basePath.length) || "/";
+      }
+      remoteUrl = `${u.origin}${flow.path}`;
+    } catch {
+      remoteUrl = `${route.upstream.replace(/\/$/, "")}${flow.path}`;
+    }
+  }
+
+  const localUrl = `${origin}/proxy/${flow.route}${suffix.startsWith("/") ? suffix : `/${suffix}`}`;
+  const summary = `${flow.method} ${localUrl}  =>  ${remoteUrl}`;
+  return { localUrl, remoteUrl, summary };
+}
+
+function SidebarToggleIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect
+        x="1.75"
+        y="2.5"
+        width="12.5"
+        height="11"
+        rx="1.75"
+        stroke="currentColor"
+        strokeWidth="1.35"
+      />
+      <path d="M5.75 2.5v11" stroke="currentColor" strokeWidth="1.35" />
+    </svg>
+  );
+}
+
+function FilterFunnelIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M2.25 3.25h11.5L9.5 8.2v3.7l-3 1.35V8.2L2.25 3.25Z"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function SortTimeIcon({ order }: { order: "desc" | "asc" }) {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      {order === "desc" ? (
+        <>
+          <path
+            d="M2.5 4h7M2.5 8h5M2.5 12h3"
+            stroke="currentColor"
+            strokeWidth="1.35"
+            strokeLinecap="round"
+          />
+          <path
+            d="M12 3.5v9m0 0-2-2m2 2 2-2"
+            stroke="currentColor"
+            strokeWidth="1.35"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </>
+      ) : (
+        <>
+          <path
+            d="M2.5 4h3M2.5 8h5M2.5 12h7"
+            stroke="currentColor"
+            strokeWidth="1.35"
+            strokeLinecap="round"
+          />
+          <path
+            d="M12 12.5v-9m0 0-2 2m2-2 2 2"
+            stroke="currentColor"
+            strokeWidth="1.35"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </>
+      )}
+    </svg>
+  );
+}
+
+function DragHandleIcon() {
+  return (
+    <svg width="10" height="12" viewBox="0 0 10 12" fill="currentColor" aria-hidden="true">
+      <circle cx="3" cy="2.5" r="1" />
+      <circle cx="7" cy="2.5" r="1" />
+      <circle cx="3" cy="6" r="1" />
+      <circle cx="7" cy="6" r="1" />
+      <circle cx="3" cy="9.5" r="1" />
+      <circle cx="7" cy="9.5" r="1" />
+    </svg>
+  );
+}
+
+export function FlowListPane({
+  groups,
+  total,
+  offset,
+  pageSize,
+  itemCount,
+  selectedId,
+  facets,
+  standard,
+  onStandardChange,
+  host,
+  onHostChange,
+  model,
+  onModelChange,
+  apiKey,
+  onApiKeyChange,
+  from,
+  onFromChange,
+  to,
+  onToChange,
+  hasAnyFilter,
+  onClearFilters,
+  groupMode,
+  onGroupModeChange,
+  gapMinutes,
+  displayLayout,
+  onDisplayLayoutChange,
+  onResetDisplay,
+  collapsed: paneCollapsed,
+  onToggleCollapsed,
+  width,
+  routeMap,
+  onSelect,
+  onOffsetChange,
+}: {
+  groups: TimeGroup[];
+  total: number;
+  offset: number;
+  pageSize: number;
+  itemCount: number;
+  selectedId: string;
+  facets: Facets;
+  standard: StandardFilter;
+  onStandardChange: (v: StandardFilter) => void;
+  host: string;
+  onHostChange: (v: string) => void;
+  model: string;
+  onModelChange: (v: string) => void;
+  apiKey: string;
+  onApiKeyChange: (v: string) => void;
+  from: string;
+  onFromChange: (v: string) => void;
+  to: string;
+  onToChange: (v: string) => void;
+  hasAnyFilter: boolean;
+  onClearFilters: () => void;
+  groupMode: GroupMode;
+  onGroupModeChange: (v: GroupMode) => void;
+  gapMinutes: number;
+  displayLayout: DisplayLayout;
+  onDisplayLayoutChange: (next: DisplayLayout) => void;
+  onResetDisplay: () => void;
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
+  width: number;
+  routeMap: Map<string, Route>;
+  onSelect: (id: string) => void;
+  onOffsetChange: (offset: number) => void;
+}) {
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const [ascGroups, setAscGroups] = useState<Set<string>>(() => new Set());
+  const [filterOpen, setFilterOpen] = useLocalStorageState<boolean>("llmv:filterOpen", false);
+  const [activePreset, setActivePreset] = useState<TimePreset>("all");
+  const [displayOpen, setDisplayOpen] = useState(false);
+  const [draggedField, setDraggedField] = useState<DisplayFieldId | null>(null);
+  const [dropZone, setDropZone] = useState<"line1" | "line2" | null>(null);
+  const displayRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!displayOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (displayRef.current && !displayRef.current.contains(e.target as Node)) {
+        setDisplayOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDisplayOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [displayOpen]);
+
+  const toggleGroup = (key: string) => {
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const toggleGroupSort = (key: string) => {
+    setAscGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const applyPreset = (preset: TimePreset, minutes: number | null) => {
+    setActivePreset(preset);
+    if (minutes === null) {
+      onFromChange("");
+      onToChange("");
+      return;
+    }
+    onFromChange(toLocalInputValue(new Date(Date.now() - minutes * 60_000)));
+    onToChange("");
+  };
+
+  const toggleField = (id: DisplayFieldId, checked: boolean) => {
+    onDisplayLayoutChange({
+      ...displayLayout,
+      enabled: { ...displayLayout.enabled, [id]: checked },
+    });
+  };
+
+  const moveField = (
+    field: DisplayFieldId,
+    targetLine: "line1" | "line2",
+    beforeField?: DisplayFieldId,
+  ) => {
+    const nextLine1 = displayLayout.line1.filter((f) => f !== field);
+    const nextLine2 = displayLayout.line2.filter((f) => f !== field);
+    const targetArr = targetLine === "line1" ? nextLine1 : nextLine2;
+    if (beforeField && targetArr.includes(beforeField)) {
+      const idx = targetArr.indexOf(beforeField);
+      targetArr.splice(idx, 0, field);
+    } else {
+      targetArr.push(field);
+    }
+    onDisplayLayoutChange({
+      ...displayLayout,
+      line1: nextLine1,
+      line2: nextLine2,
+    });
+  };
+
+  const timeGroup = groupMode === "time";
+  const countOf = (id: Standard) => facets.standards.find(([k]) => k === id)?.[1] ?? 0;
+  const openaiTotal = countOf("openai") + countOf("openai-response");
+  const totalStandards = facets.standards.reduce((sum, [, c]) => sum + c, 0);
+  const enabledCount = Object.values(displayLayout.enabled).filter(Boolean).length;
+
+  const renderFieldNode = (
+    field: DisplayFieldId,
+    flow: Flow,
+    mapping: ReturnType<typeof buildRouteMapping>,
+  ): React.ReactNode => {
+    if (!displayLayout.enabled[field]) return null;
+    switch (field) {
+      case "time":
+        return (
+          <span
+            key="time"
+            className="cf-flow-row__timestamp cf-tabular"
+            title={formatDateTime(flow.started)}
+          >
+            {formatAdaptiveTimestamp(flow.started)}
+          </span>
+        );
+      case "icon":
+        return (
+          <span key="icon" className="cf-flow-row__icon" title={mapping.summary}>
+            <ProviderIcon standard={flow.standard} size={14} />
+          </span>
+        );
+      case "client":
+        return flow.client ? <ClientBadge key="client" client={flow.client} /> : null;
+      case "host":
+        return flow.host ? (
+          <span key="host" className="cf-flow-row__host-primary" title={flow.host}>
+            {flow.host}
+          </span>
+        ) : null;
+      case "model":
+        return flow.model ? (
+          <span key="model" className="cf-flow-row__model" title={flow.model}>
+            {flow.model}
+          </span>
+        ) : null;
+      case "key":
+        return flow.key_mask ? (
+          <span key="key" className="cf-chip cf-chip--mono" title={flow.key_mask}>
+            {flow.key_mask}
+          </span>
+        ) : null;
+      case "path":
+        return (
+          <span key="path" className="cf-flow-row__path" title={mapping.summary}>
+            <span className="cf-method">{flow.method}</span> {flow.path}
+          </span>
+        );
+      case "ago":
+        return (
+          <span
+            key="ago"
+            className="cf-flow-row__ago cf-tabular"
+            title={formatDateTime(flow.started)}
+          >
+            {relativeTime(flow.started)}
+          </span>
+        );
+      case "preview":
+        return flow.preview_text ? (
+          <span key="preview" className="cf-flow-row__preview-inline" title={flow.preview_text}>
+            <RoleBadge role={flow.preview_role || "message"} />
+            <span className="cf-preview-text">{flow.preview_text}</span>
+          </span>
+        ) : null;
+    }
+  };
+
+  if (paneCollapsed) {
+    return (
+      <div className="cf-list-pane cf-list-pane--collapsed">
+        <div className="cf-list-header cf-list-header--collapsed">
+          <button
+            type="button"
+            className="cf-icon-btn cf-icon-btn--xs"
+            title="Expand list panel"
+            aria-label="Expand list panel"
+            onClick={onToggleCollapsed}
+          >
+            <SidebarToggleIcon />
+          </button>
+        </div>
+
+        <div className="cf-flow-scroll">
+          {groups.flatMap((g) =>
+            g.sessions.flatMap((s) =>
+              s.items.map((flow) => {
+                const mapping = buildRouteMapping(flow, routeMap);
+                return (
+                  <button
+                    key={flow.id}
+                    type="button"
+                    className={`cf-flow-rail-item ${flow.id === selectedId ? "is-selected" : ""} ${flowStatusClass(flow)}`}
+                    title={`${mapping.summary}\n${flow.host} · ${flow.model || ""} · ${flow.status ?? "…"} · ${formatDuration(flow)}`}
+                    onClick={() => onSelect(flow.id)}
+                  >
+                    <ProviderIcon standard={flow.standard} size={15} />
+                  </button>
+                );
+              }),
+            ),
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="cf-list-pane" style={{ width: `${width}px` }}>
+      {/* List Header: Title + Filter toggle + Display customizer + Collapse button */}
+      <div className="cf-list-header">
+        <div className="cf-list-header__left">
+          <span className="cf-list-header__title">List</span>
+          <span className="cf-count">{total}</span>
+        </div>
+
+        <div className="cf-list-header__right">
+          <button
+            type="button"
+            className={`cf-icon-btn cf-icon-btn--xs cf-filter-toggle ${
+              filterOpen ? "is-active" : ""
+            } ${hasAnyFilter ? "has-filter" : ""}`}
+            title={filterOpen ? "Hide filters" : "Show filters"}
+            aria-label="Toggle filters"
+            aria-expanded={filterOpen}
+            onClick={() => setFilterOpen((o) => !o)}
+          >
+            <FilterFunnelIcon />
+          </button>
+
+          <div className="cf-popover-anchor" ref={displayRef}>
+            <button
+              type="button"
+              className="cf-btn cf-btn--ghost cf-btn--xs"
+              aria-expanded={displayOpen}
+              onClick={() => setDisplayOpen((o) => !o)}
+            >
+              <span>Display</span>
+              <span className="cf-count">{enabledCount}</span>
+              <span className="cf-caret" aria-hidden="true">▾</span>
+            </button>
+
+            {displayOpen && (
+              <div
+                className="cf-popover cf-popover--right cf-popover--display"
+                role="dialog"
+                aria-label="Display options"
+              >
+                <div className="cf-popover__top">
+                  <span className="cf-popover__heading">List fields</span>
+                  <button
+                    type="button"
+                    className="cf-btn cf-btn--ghost cf-btn--xs"
+                    onClick={onResetDisplay}
+                  >
+                    Reset
+                  </button>
+                </div>
+
+                {/* Line 1 & Line 2 draggable zones */}
+                {(
+                  [
+                    ["line1", "Line 1"],
+                    ["line2", "Line 2"],
+                  ] as const
+                ).map(([lineKey, lineTitle]) => {
+                  const fields = displayLayout[lineKey];
+                  return (
+                    <div
+                      key={lineKey}
+                      className={`cf-drop-zone ${dropZone === lineKey ? "is-over" : ""}`}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setDropZone(lineKey);
+                      }}
+                      onDragLeave={() => setDropZone((z) => (z === lineKey ? null : z))}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setDropZone(null);
+                        if (draggedField) {
+                          moveField(draggedField, lineKey);
+                          setDraggedField(null);
+                        }
+                      }}
+                    >
+                      <div className="cf-line-divider">
+                        <span>{lineTitle}</span>
+                      </div>
+
+                      {fields.length === 0 && (
+                        <div className="cf-drop-placeholder">Drag fields here</div>
+                      )}
+
+                      {fields.map((fieldId) => (
+                        <div
+                          key={fieldId}
+                          draggable
+                          className={`cf-drag-row ${draggedField === fieldId ? "is-dragging" : ""}`}
+                          onDragStart={() => setDraggedField(fieldId)}
+                          onDragEnd={() => {
+                            setDraggedField(null);
+                            setDropZone(null);
+                          }}
+                          onDragOver={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setDropZone(lineKey);
+                          }}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setDropZone(null);
+                            if (draggedField && draggedField !== fieldId) {
+                              moveField(draggedField, lineKey, fieldId);
+                            }
+                            setDraggedField(null);
+                          }}
+                        >
+                          <span className="cf-drag-handle" title="Drag to reorder or move line">
+                            <DragHandleIcon />
+                          </span>
+                          <label className="cf-drag-row__label">
+                            <input
+                              type="checkbox"
+                              checked={displayLayout.enabled[fieldId]}
+                              onChange={(e) => toggleField(fieldId, e.target.checked)}
+                            />
+                            <span>{FIELD_LABELS[fieldId]}</span>
+                          </label>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })}
+
+                <div className="cf-popover__divider" />
+
+                {/* Group by placed BELOW List fields */}
+                <div className="cf-popover__section">
+                  <div className="cf-popover__heading">Group by</div>
+                  <div
+                    className="cf-segmented cf-segmented--full"
+                    role="tablist"
+                    aria-label="Group flows by"
+                  >
+                    {(
+                      [
+                        ["none", "None"],
+                        ["time", "Time"],
+                        ["session", "Session"],
+                      ] as const
+                    ).map(([val, label]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        role="tab"
+                        aria-selected={groupMode === val}
+                        className={`cf-segmented__btn ${groupMode === val ? "is-active" : ""}`}
+                        onClick={() => onGroupModeChange(val)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  {groupMode === "time" && (
+                    <div className="cf-popover__hint">Window gap: {gapMinutes}m</div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            className="cf-icon-btn cf-icon-btn--xs"
+            title="Collapse list panel"
+            aria-label="Collapse list panel"
+            onClick={onToggleCollapsed}
+          >
+            <SidebarToggleIcon />
+          </button>
+        </div>
+      </div>
+
+      {/* Collapsible Query / Filter Panel (collapsed by default) */}
+      {filterOpen && (
+        <div className="cf-list-filters">
+          <div className="cf-list-filters__grid">
+            <select
+              className={`cf-select cf-select--full ${standard ? "is-filtered" : ""}`}
+              aria-label="API protocol"
+              value={standard}
+              onChange={(e) => onStandardChange(e.target.value as StandardFilter)}
+            >
+              <option value="">All APIs ({totalStandards})</option>
+              <option value="openai-family">OpenAI ({openaiTotal})</option>
+              <option value="openai">└ Chat Completions ({countOf("openai")})</option>
+              <option value="openai-response">
+                └ Responses API ({countOf("openai-response")})
+              </option>
+              <option value="claude">
+                {labels.claude} ({countOf("claude")})
+              </option>
+              <option value="gemini">
+                {labels.gemini} ({countOf("gemini")})
+              </option>
+              <option value="other">
+                {labels.other} ({countOf("other")})
+              </option>
+            </select>
+
+            <select
+              className={`cf-select cf-select--full ${host ? "is-filtered" : ""}`}
+              aria-label="Host"
+              value={host}
+              onChange={(e) => onHostChange(e.target.value)}
+            >
+              <option value="">All hosts</option>
+              {facets.hosts.map((h) => (
+                <option key={h} value={h}>
+                  {h}
+                </option>
+              ))}
+            </select>
+
+            <select
+              className={`cf-select cf-select--full ${model ? "is-filtered" : ""}`}
+              aria-label="Model"
+              value={model}
+              onChange={(e) => onModelChange(e.target.value)}
+            >
+              <option value="">All models</option>
+              {facets.models.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+
+            <select
+              className={`cf-select cf-select--full ${apiKey ? "is-filtered" : ""}`}
+              aria-label="API key"
+              value={apiKey}
+              onChange={(e) => onApiKeyChange(e.target.value)}
+            >
+              <option value="">All keys</option>
+              {facets.keys.map(([id, mask]) => (
+                <option key={id} value={id}>
+                  {mask}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="cf-list-filters__time">
+            <div className="cf-segmented cf-segmented--wrap" role="group" aria-label="Time range">
+              {TIME_PRESETS.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={`cf-segmented__btn ${activePreset === p.id ? "is-active" : ""}`}
+                  onClick={() => applyPreset(p.id, p.minutes)}
+                >
+                  {p.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                className={`cf-segmented__btn ${activePreset === "range" ? "is-active" : ""}`}
+                onClick={() => setActivePreset((cur) => (cur === "range" ? "all" : "range"))}
+              >
+                Range
+              </button>
+            </div>
+
+            {hasAnyFilter && (
+              <button
+                type="button"
+                className="cf-btn cf-btn--ghost cf-btn--xs"
+                onClick={() => {
+                  setActivePreset("all");
+                  onClearFilters();
+                }}
+              >
+                Reset
+              </button>
+            )}
+          </div>
+
+          {activePreset === "range" && (
+            <div className="cf-list-filters__range">
+              <input
+                className="cf-input cf-input--xs"
+                type="datetime-local"
+                aria-label="From time"
+                value={from}
+                onChange={(e) => onFromChange(e.target.value)}
+              />
+              <span className="cf-muted">–</span>
+              <input
+                className="cf-input cf-input--xs"
+                type="datetime-local"
+                aria-label="To time"
+                value={to}
+                onChange={(e) => onToChange(e.target.value)}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="cf-flow-scroll">
+        {groups.map((group) => {
+          const timeKey = `time:${group.id}`;
+          const timeCollapsed = timeGroup && collapsed.has(timeKey);
+          const timeAsc = ascGroups.has(timeKey);
+          const orderedSessions =
+            timeGroup && timeAsc
+              ? [...group.sessions].sort(
+                  (a, b) => (a.items[0]?.started ?? 0) - (b.items[0]?.started ?? 0),
+                )
+              : group.sessions;
+
+          return (
+            <React.Fragment key={group.id}>
+              {timeGroup && (
+                <div className="cf-group-row" onClick={() => toggleGroup(timeKey)}>
+                  <span className={`cf-chevron ${timeCollapsed ? "is-collapsed" : ""}`}>▾</span>
+                  <span className="cf-group-row__title">{relativeTime(group.started)}</span>
+                  <span className="cf-count">{group.items.length}</span>
+                  {group.items.length > 1 && (
+                    <button
+                      type="button"
+                      className={`cf-icon-btn cf-icon-btn--xs ${timeAsc ? "is-active" : ""}`}
+                      title={
+                        timeAsc
+                          ? "Order: Oldest first (click for Newest first)"
+                          : "Order: Newest first (click for Oldest first)"
+                      }
+                      aria-label="Toggle group sort order"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleGroupSort(timeKey);
+                      }}
+                    >
+                      <SortTimeIcon order={timeAsc ? "asc" : "desc"} />
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {!timeCollapsed &&
+                orderedSessions.map((session) => {
+                  const sessionKey = `${group.id}:${session.id}`;
+                  const sessionCollapsed = collapsed.has(sessionKey);
+                  const sessionAsc = ascGroups.has(sessionKey);
+                  const orderedItems = sessionAsc
+                    ? [...session.items].sort((a, b) => a.started - b.started)
+                    : session.items;
+
+                  return (
+                    <React.Fragment key={session.id}>
+                      {session.label && (
+                        <div className="cf-session-row" onClick={() => toggleGroup(sessionKey)}>
+                          <span className={`cf-chevron ${sessionCollapsed ? "is-collapsed" : ""}`}>
+                            ▾
+                          </span>
+                          <span className="cf-session-row__title">{session.label}</span>
+                          <span className="cf-count">{session.items.length}</span>
+                          {session.items.length > 1 && (
+                            <button
+                              type="button"
+                              className={`cf-icon-btn cf-icon-btn--xs ${
+                                sessionAsc ? "is-active" : ""
+                              }`}
+                              title={
+                                sessionAsc
+                                  ? "Order: Oldest first (click for Newest first)"
+                                  : "Order: Newest first (click for Oldest first)"
+                              }
+                              aria-label="Toggle session sort order"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleGroupSort(sessionKey);
+                              }}
+                            >
+                              <SortTimeIcon order={sessionAsc ? "asc" : "desc"} />
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {!sessionCollapsed &&
+                        orderedItems.map((flow) => {
+                          const mapping = buildRouteMapping(flow, routeMap);
+                          const line1Nodes = displayLayout.line1
+                            .map((f) => renderFieldNode(f, flow, mapping))
+                            .filter(Boolean);
+                          const line2Nodes = displayLayout.line2
+                            .map((f) => renderFieldNode(f, flow, mapping))
+                            .filter(Boolean);
+
+                          return (
+                            <button
+                              key={flow.id}
+                              type="button"
+                              className={`cf-flow-row ${line2Nodes.length > 0 ? "has-line2" : ""} ${
+                                flow.id === selectedId ? "is-selected" : ""
+                              }`}
+                              onClick={() => onSelect(flow.id)}
+                            >
+                              <div className="cf-flow-row__top">
+                                <span className="cf-flow-row__labels">
+                                  {line1Nodes.length > 0 ? (
+                                    line1Nodes
+                                  ) : (
+                                    <span
+                                      className="cf-flow-row__host-primary"
+                                      title={mapping.summary}
+                                    >
+                                      {flow.host || flow.path}
+                                    </span>
+                                  )}
+                                </span>
+
+                                <span className="cf-flow-row__tail">
+                                  <span className="cf-flow-row__latency">
+                                    {formatDuration(flow)}
+                                  </span>
+                                  <span className={`cf-status-pill ${flowStatusClass(flow)}`}>
+                                    {flow.status ?? "…"}
+                                  </span>
+                                </span>
+                              </div>
+
+                              {line2Nodes.length > 0 && (
+                                <div className="cf-flow-row__line2">{line2Nodes}</div>
+                              )}
+                            </button>
+                          );
+                        })}
+                    </React.Fragment>
+                  );
+                })}
+            </React.Fragment>
+          );
+        })}
+
+        {!itemCount && (
+          <div className="cf-empty">
+            <p className="cf-empty__title">No captured traffic</p>
+            <p className="cf-empty__desc">
+              Configure a reverse proxy route in Settings and point your SDK base URL to it.
+            </p>
+          </div>
+        )}
+      </div>
+
+      <footer className="cf-list-footer">
+        <span className="cf-tabular">
+          {total ? offset + 1 : 0}–{Math.min(offset + itemCount, total)} / {total}
+        </span>
+        <div className="cf-pager">
+          <button
+            type="button"
+            className="cf-btn cf-btn--ghost cf-btn--xs"
+            disabled={offset === 0}
+            onClick={() => onOffsetChange(Math.max(0, offset - pageSize))}
+          >
+            Prev
+          </button>
+          <button
+            type="button"
+            className="cf-btn cf-btn--ghost cf-btn--xs"
+            disabled={offset + pageSize >= total}
+            onClick={() => onOffsetChange(offset + pageSize)}
+          >
+            Next
+          </button>
+        </div>
+      </footer>
+    </div>
+  );
+}

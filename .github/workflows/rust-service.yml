@@ -3,16 +3,24 @@ name: Rust service CI and release
 on:
   pull_request:
     paths:
-      - 'rust-service/**'
+      - 'app-separate-gateway-rs/**'
+      - 'src/components/**'
       - 'src/lib/transfer/**'
+      - 'src/styles/**'
       - 'src/types/**'
+      - 'src/utils/**'
+      - 'src/assets/**'
       - '.github/workflows/rust-service.yml'
   push:
     branches: [main]
     paths:
-      - 'rust-service/**'
+      - 'app-separate-gateway-rs/**'
+      - 'src/components/**'
       - 'src/lib/transfer/**'
+      - 'src/styles/**'
       - 'src/types/**'
+      - 'src/utils/**'
+      - 'src/assets/**'
       - '.github/workflows/rust-service.yml'
     tags:
       - 'rust-service-v*'
@@ -38,9 +46,9 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: rust-service/web/package-lock.json
+          cache-dependency-path: app-separate-gateway-rs/web/package-lock.json
       - name: Build and test React UI
-        working-directory: rust-service/web
+        working-directory: app-separate-gateway-rs/web
         run: |
           npm ci
           npm test
@@ -50,13 +58,13 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
       - name: Test and compile embedded binary
-        working-directory: rust-service
+        working-directory: app-separate-gateway-rs
         run: |
           cargo test --locked
           cargo build --release --locked
       - name: Local proxy integration (Linux)
         if: runner.os == 'Linux'
-        working-directory: rust-service
+        working-directory: app-separate-gateway-rs
         run: python3 tests/integration.py target/release/llm-better-view
       - name: Package Unix release
         if: runner.os != 'Windows'
@@ -64,7 +72,7 @@ jobs:
         run: |
           mkdir -p out
           mkdir -p package
-          cp rust-service/target/release/llm-better-view rust-service/README.md LICENSE package/
+          cp app-separate-gateway-rs/target/release/llm-better-view app-separate-gateway-rs/README.md LICENSE package/
           tar -czf "out/llm-better-view-${{ matrix.target }}.tar.gz" -C package llm-better-view README.md LICENSE
       - name: Package Windows release
         if: runner.os == 'Windows'
@@ -72,7 +80,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force out
           New-Item -ItemType Directory -Force package
-          Copy-Item rust-service/target/release/llm-better-view.exe,rust-service/README.md,LICENSE package
+          Copy-Item app-separate-gateway-rs/target/release/llm-better-view.exe,app-separate-gateway-rs/README.md,LICENSE package
           Compress-Archive -Path package/* -DestinationPath "out/llm-better-view-${{ matrix.target }}.zip"
       - uses: actions/upload-artifact@v4
         with:
@@ -133,7 +141,7 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: .
-          file: rust-service/Dockerfile
+          file: app-separate-gateway-rs/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}

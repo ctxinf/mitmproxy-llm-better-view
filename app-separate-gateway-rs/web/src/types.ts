@@ -1,0 +1,125 @@
+export type Standard =
+  | "openai"
+  | "openai-response"
+  | "claude"
+  | "gemini"
+  | "other";
+
+export type StandardFilter = Standard | "openai-family" | "";
+export type GroupMode = "none" | "time" | "session";
+export type DisplayFieldId =
+  | "time"
+  | "icon"
+  | "client"
+  | "host"
+  | "model"
+  | "key"
+  | "path"
+  | "ago"
+  | "preview";
+
+export interface DisplayLayout {
+  line1: DisplayFieldId[];
+  line2: DisplayFieldId[];
+  enabled: Record<DisplayFieldId, boolean>;
+}
+
+export const DEFAULT_DISPLAY_LAYOUT: DisplayLayout = {
+  line1: ["time", "icon", "host", "client", "model", "key", "path", "ago"],
+  line2: ["preview"],
+  enabled: {
+    time: false,
+    icon: true,
+    client: true,
+    host: true,
+    model: true,
+    key: false,
+    path: false,
+    ago: true,
+    preview: false,
+  },
+};
+
+export interface Flow {
+  id: string;
+  started: number;
+  finished: number | null;
+  route: string;
+  host: string;
+  method: string;
+  path: string;
+  standard: Standard;
+  model: string;
+  key_id: string;
+  key_mask: string;
+  session: string;
+  session_source: string;
+  status: number | null;
+  state: string;
+  content_type: string;
+  req_bytes: number;
+  res_bytes: number;
+  req_truncated: boolean;
+  res_truncated: boolean;
+  error: string | null;
+  preview_role?: string;
+  preview_text?: string;
+  client?: string;
+}
+export interface Detail extends Flow {
+  request_headers: [string, string][];
+  response_headers: [string, string][];
+  request_body: string;
+  response_body: string;
+}
+export interface Facets {
+  hosts: string[];
+  models: string[];
+  keys: [string, string][];
+  standards: [Standard, number][];
+}
+export interface FlowList {
+  items: Flow[];
+  total: number;
+}
+export interface Settings {
+  auth_enabled: boolean;
+  capture_bytes: number;
+  max_request_bytes: number;
+  gap_minutes: number;
+}
+export interface Route {
+  name: string;
+  upstream: string;
+  enabled: boolean;
+}
+export interface BuildInfo {
+  version: string;
+  build_hash: string;
+  build_time: string;
+}
+export interface Session {
+  auth_enabled: boolean;
+  needs_setup?: boolean;
+  authenticated: boolean;
+  server?: BuildInfo;
+}
+export interface SessionTiming {
+  created_at: number;
+  expires_at: number;
+  refreshed_at: number;
+}
+export interface SystemInfo {
+  db_path: string;
+  db_bytes: number;
+  wal_bytes: number;
+  flow_count: number;
+  session: SessionTiming | null;
+}
+export const labels: Record<Standard, string> = {
+  openai: "OpenAI Chat",
+  "openai-response": "OpenAI Responses",
+  claude: "Claude",
+  gemini: "Gemini",
+  other: "Other HTTP",
+};

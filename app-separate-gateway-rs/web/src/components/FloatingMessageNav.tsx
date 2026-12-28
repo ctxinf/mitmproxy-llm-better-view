@@ -1,0 +1,132 @@
+import { useEffect, useMemo, useState } from "react";
+
+interface NavEntry {
+  index: string;
+  el: HTMLElement;
+}
+
+type PageSlot = { kind: "item"; pos: number; label: string } | { kind: "gap"; key: string };
+
+function buildWindowedSlots(entries: NavEntry[], curPos: number): PageSlot[] {
+  const n = entries.length;
+  if (n <= 20) {
+    return entries.map((e, i) => ({ kind: "item", pos: i, label: `#${e.index}` }));
+  }
+
+  const keep = new Set<number>();
+  keep.add(0);
+  keep.add(n - 1);
+  for (let d = -5; d <= 5; d++) {
+    const p = curPos + d;
+    if (p >= 0 && p < n) keep.add(p);
+  }
+
+  const sorted = [...keep].sort((a, b) => a - b);
+  const slots: PageSlot[] = [];
+  for (let i = 0; i < sorted.length; i++) {
+    const pos = sorted[i];
+    if (i > 0 && pos - sorted[i - 1] > 1) {
+      slots.push({ kind: "gap", key: `gap-${sorted[i - 1]}-${pos}` });
+    }
+    slots.push({ kind: "item", pos, label: `#${entries[pos].index}` });
+  }
+  return slots;
+}
+
+export function FloatingMessageNav({ watchKey }: { watchKey: string }) {
+  const [visible, setVisible] = useState(false);
+  const [entries, setEntries] = useState<NavEntry[]>([]);
+  const [curPos, setCurPos] = useState(0);
+
+  useEffect(() => {
+    const collect = () => {
+      const stage = document.querySelector(".cf-visual-stage");
+      if (!stage) {
+        setEntries([]);
+        return;
+      }
+      const nodes = Array.from(stage.querySelectorAll<HTMLElement>("[data-nav-msg]"));
+      setEntries(
+        nodes.map((el) => ({
+          index: el.dataset.navMsg || "",
+          el,
+        })),
+      );
+    };
+
+    collect();
+    const stage = document.querySelector(".cf-visual-stage");
+    if (!stage) return;
+    const mo = new MutationObserver(collect);
+    mo.observe(stage, { childList: true, subtree: true });
+    return () => mo.disconnect();
+  }, [watchKey]);
+
+  useEffect(() => {
+    const onScroll = () => {
+      setVisible(window.scrollY > 180);
+      if (entries.length === 0) return;
+      const anchorY = 120;
+      let best = 0;
+      for (let i = 0; i < entries.length; i++) {
+        const rect = entries[i].el.getBoundingClientRect();
+        if (rect.top <= anchorY) {
+          best = i;
+        } else {
+          break;
+        }
+      }
+      setCurPos(best);
+    };
+
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, [entries]);
+
+  const slots = useMemo(() => buildWindowedSlots(entries, curPos), [entries, curPos]);
+
+  if (!visible || entries.length < 2) return null;
+
+  const scrollToMessagesTop = () => {
+    const sec =
+      document.querySelector<HTMLElement>('[data-nav-section="Messages"]') ||
+      document.querySelector<HTMLElement>('[data-nav-section="Contents"]') ||
+      document.querySelector<HTMLElement>('[data-nav-section="Input"]') ||
+      entries[0]?.el;
+    sec?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  return (
+    <nav className="cf-float-nav" aria-label="Message quick jump">
+      <button
+        type="button"
+        className="cf-float-nav__head"
+        title="Jump to Messages section"
+        onClick={scrollToMessagesTop}
+      >
+        Messages ({entries.length})
+      </button>
+      <div className="cf-float-nav__list">
+        {slots.map((slot) =>
+          slot.kind === "gap" ? (
+            <span key={slot.key} className="cf-float-nav__gap" aria-hidden="true">
+              ···
+            </span>
+          ) : (
+            <button
+              key={slot.pos}
+              type="button"
+              className={`cf-float-nav__item ${slot.pos === curPos ? "is-active" : ""}`}
+              onClick={() =>
+                entries[slot.pos]?.el.scrollIntoView({ behavior: "smooth", block: "start" })
+              }
+            >
+              {slot.label}
+            </button>
+          ),
+        )}
+      </div>
+    </nav>
+  );
+}

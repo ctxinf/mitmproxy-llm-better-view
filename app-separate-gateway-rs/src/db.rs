@@ -1,0 +1,557 @@
+use crate::classify::{Metadata, client_from_headers_json, fingerprint};
+use anyhow::{Context, Result, anyhow, bail};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter, types::Value as SqlValue};
+use serde::{Deserialize, Serialize};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+pub fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
+
+#[derive(Clone)]
+pub struct Db {
+    inner: Arc<Mutex<Connection>>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub auth_enabled: bool,
+    pub capture_bytes: usize,
+    pub max_request_bytes: usize,
+    pub gap_minutes: i64,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            auth_enabled: true,
+            capture_bytes: 8 * 1024 * 1024,
+            max_request_bytes: 32 * 1024 * 1024,
+            gap_minutes: 30,
+        }
+    }
+}
+impl Settings {
+    pub fn validate(&self) -> Result<()> {
+        if self.capture_bytes > 64 * 1024 * 1024
+            || !(1024..=128 * 1024 * 1024).contains(&self.max_request_bytes)
+            || !(1..=10080).contains(&self.gap_minutes)
+        {
+            bail!("Invalid capture, request or gap limits")
+        }
+        Ok(())
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Route {
+    pub name: String,
+    pub upstream: String,
+    #[serde(default = "enabled")]
+    pub enabled: bool,
+}
+fn enabled() -> bool {
+    true
+}
+impl Route {
+    pub fn validate(&self) -> Result<()> {
+        if self.name.is_empty()
+            || self.name.len() > 64
+            || !self
+                .name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            bail!("Route name must be 1–64 ASCII letters, numbers, - or _")
+        }
+        let u = url::Url::parse(&self.upstream)?;
+        if !matches!(u.scheme(), "http" | "https")
+            || u.host_str().is_none()
+            || !u.username().is_empty()
+            || u.password().is_some()
+            || u.query().is_some()
+            || u.fragment().is_some()
+        {
+            bail!("Upstream must be an http(s) URL without credentials, query or fragment")
+        }
+        Ok(())
+    }
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct Flow {
+    pub id: String,
+    pub started: i64,
+    pub finished: Option<i64>,
+    pub route: String,
+    pub host: String,
+    pub method: String,
+    pub path: String,
+    pub standard: String,
+    pub model: String,
+    pub key_id: String,
+    pub key_mask: String,
+    pub session: String,
+    pub session_source: String,
+    pub status: Option<i64>,
+    pub state: String,
+    pub content_type: String,
+    pub req_bytes: i64,
+    pub res_bytes: i64,
+    pub req_truncated: bool,
+    pub res_truncated: bool,
+    pub error: Option<String>,
+    pub preview_role: String,
+    pub preview_text: String,
+    pub client: String,
+}
+#[derive(Serialize)]
+pub struct Detail {
+    #[serde(flatten)]
+    pub flow: Flow,
+    pub request_headers: serde_json::Value,
+    pub response_headers: serde_json::Value,
+    pub request_body: String,
+    pub response_body: String,
+}
+#[derive(Debug, Default, Deserialize)]
+pub struct Filter {
+    pub host: Option<String>,
+    pub key: Option<String>,
+    pub model: Option<String>,
+    pub standard: Option<String>,
+    pub from: Option<i64>,
+    pub to: Option<i64>,
+    pub limit: Option<usize>,
+    pub offset: Option<usize>,
+}
+#[derive(Serialize)]
+pub struct List {
+    pub items: Vec<Flow>,
+    pub total: i64,
+}
+#[derive(Serialize)]
+pub struct Facets {
+    pub hosts: Vec<String>,
+    pub models: Vec<String>,
+    pub keys: Vec<(String, String)>,
+    pub standards: Vec<(String, i64)>,
+}
+
+const COLS: &str = "id,started,finished,route,host,method,path,standard,model,key_id,key_mask,session,session_source,status,state,content_type,req_bytes,res_bytes,req_truncated,res_truncated,error,preview_role,preview_text,request_headers";
+fn row_flow(r: &rusqlite::Row<'_>) -> rusqlite::Result<Flow> {
+    let req_headers: String = r.get(23)?;
+    Ok(Flow {
+        id: r.get(0)?,
+        started: r.get(1)?,
+        finished: r.get(2)?,
+        route: r.get(3)?,
+        host: r.get(4)?,
+        method: r.get(5)?,
+        path: r.get(6)?,
+        standard: r.get(7)?,
+        model: r.get(8)?,
+        key_id: r.get(9)?,
+        key_mask: r.get(10)?,
+        session: r.get(11)?,
+        session_source: r.get(12)?,
+        status: r.get(13)?,
+        state: r.get(14)?,
+        content_type: r.get(15)?,
+        req_bytes: r.get(16)?,
+        res_bytes: r.get(17)?,
+        req_truncated: r.get(18)?,
+        res_truncated: r.get(19)?,
+        error: r.get(20)?,
+        preview_role: r.get(21)?,
+        preview_text: r.get(22)?,
+        client: client_from_headers_json(&req_headers),
+    })
+}
+impl Db {
+    pub fn open(path: &Path) -> Result<Self> {
+        let c = Connection::open(path).context("open SQLite")?;
+        c.busy_timeout(std::time::Duration::from_secs(5))?;
+        c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;
+            CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY,v TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS routes(name TEXT PRIMARY KEY,upstream TEXT NOT NULL,enabled INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,expires INTEGER NOT NULL,created INTEGER NOT NULL DEFAULT 0,refreshed INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS flows(
+            id TEXT PRIMARY KEY, started INTEGER NOT NULL, finished INTEGER, route TEXT NOT NULL, host TEXT NOT NULL, method TEXT NOT NULL,path TEXT NOT NULL,
+            standard TEXT NOT NULL, model TEXT NOT NULL,key_id TEXT NOT NULL,key_mask TEXT NOT NULL,session TEXT NOT NULL,session_source TEXT NOT NULL,
+            status INTEGER,state TEXT NOT NULL DEFAULT 'pending',content_type TEXT NOT NULL DEFAULT '',req_bytes INTEGER NOT NULL,res_bytes INTEGER NOT NULL DEFAULT 0,
+            req_truncated INTEGER NOT NULL,res_truncated INTEGER NOT NULL DEFAULT 0,error TEXT,request_headers TEXT NOT NULL,response_headers TEXT NOT NULL DEFAULT '[]',
+            request_body BLOB NOT NULL,response_id TEXT,preview_role TEXT NOT NULL DEFAULT '',preview_text TEXT NOT NULL DEFAULT '');
+            CREATE TABLE IF NOT EXISTS chunks(flow_id TEXT NOT NULL REFERENCES flows(id) ON DELETE CASCADE,seq INTEGER NOT NULL,data BLOB NOT NULL,PRIMARY KEY(flow_id,seq));
+            CREATE INDEX IF NOT EXISTS flow_time ON flows(started DESC,id DESC);
+            CREATE INDEX IF NOT EXISTS flow_host ON flows(host,started DESC);
+            CREATE INDEX IF NOT EXISTS flow_model ON flows(model,started DESC);
+            CREATE INDEX IF NOT EXISTS flow_key ON flows(key_id,started DESC);
+            CREATE INDEX IF NOT EXISTS flow_standard ON flows(standard,started DESC);
+            CREATE INDEX IF NOT EXISTS flow_response_id ON flows(route,key_id,response_id);
+            CREATE INDEX IF NOT EXISTS flow_session ON flows(session,started DESC);
+            UPDATE flows SET state='interrupted',finished=strftime('%s','now')*1000,error='server restarted' WHERE state='pending';")?;
+        // Migrate existing databases missing preview columns.
+        let mut stmt = c.prepare("PRAGMA table_info(flows)")?;
+        let existing_cols: Vec<String> = stmt
+            .query_map([], |r| r.get::<_, String>(1))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(stmt);
+        if !existing_cols.iter().any(|col| col == "preview_role") {
+            c.execute("ALTER TABLE flows ADD COLUMN preview_role TEXT NOT NULL DEFAULT ''", [])?;
+        }
+        if !existing_cols.iter().any(|col| col == "preview_text") {
+            c.execute("ALTER TABLE flows ADD COLUMN preview_text TEXT NOT NULL DEFAULT ''", [])?;
+        }
+        let mut sstmt = c.prepare("PRAGMA table_info(sessions)")?;
+        let sess_cols: Vec<String> = sstmt
+            .query_map([], |r| r.get::<_, String>(1))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(sstmt);
+        if !sess_cols.iter().any(|col| col == "created") {
+            c.execute("ALTER TABLE sessions ADD COLUMN created INTEGER NOT NULL DEFAULT 0", [])?;
+        }
+        if !sess_cols.iter().any(|col| col == "refreshed") {
+            c.execute("ALTER TABLE sessions ADD COLUMN refreshed INTEGER NOT NULL DEFAULT 0", [])?;
+        }
+        Ok(Self {
+            inner: Arc::new(Mutex::new(c)),
+        })
+    }
+    // Blocking SQLite operations never run on Tokio's reactor.
+    pub async fn call<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Connection) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let db = self.inner.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut c = db.lock().map_err(|_| anyhow!("database lock poisoned"))?;
+            f(&mut c)
+        })
+        .await?
+    }
+    pub async fn kv(&self, k: &str) -> Result<Option<String>> {
+        let k = k.to_owned();
+        self.call(move |c| {
+            Ok(c.query_row("SELECT v FROM kv WHERE k=?", [k], |r| r.get(0))
+                .optional()?)
+        })
+        .await
+    }
+    pub async fn save_kv(&self, k: &str, v: String) -> Result<()> {
+        let k = k.to_owned();
+        self.call(move |c| {
+            c.execute(
+                "INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
+                params![k, v],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+    pub async fn settings(&self) -> Result<Settings> {
+        Ok(self
+            .kv("settings")
+            .await?
+            .map(|s| serde_json::from_str(&s))
+            .transpose()?
+            .unwrap_or_default())
+    }
+    pub async fn routes(&self) -> Result<Vec<Route>> {
+        self.call(|c| {
+            let mut s = c.prepare("SELECT name,upstream,enabled FROM routes ORDER BY name")?;
+            Ok(s.query_map([], |r| {
+                Ok(Route {
+                    name: r.get(0)?,
+                    upstream: r.get(1)?,
+                    enabled: r.get(2)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .await
+    }
+    pub async fn route(&self, name: String) -> Result<Option<Route>> {
+        self.call(move |c| {
+            Ok(c.query_row(
+                "SELECT name,upstream,enabled FROM routes WHERE name=?",
+                [name],
+                |r| {
+                    Ok(Route {
+                        name: r.get(0)?,
+                        upstream: r.get(1)?,
+                        enabled: r.get(2)?,
+                    })
+                },
+            )
+            .optional()?)
+        })
+        .await
+    }
+    pub async fn save_route(&self, r: Route) -> Result<()> {
+        r.validate()?;
+        self.call(move|c|{c.execute("INSERT INTO routes VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET upstream=excluded.upstream,enabled=excluded.enabled",params![r.name,r.upstream,r.enabled])?;Ok(())}).await
+    }
+    pub async fn delete_route(&self, n: String) -> Result<()> {
+        self.call(move |c| {
+            c.execute("DELETE FROM routes WHERE name=?", [n])?;
+            Ok(())
+        })
+        .await
+    }
+    pub async fn create_session(&self, token: String, expires: i64) -> Result<()> {
+        self.call(move |c| {
+            let ts = now();
+            c.execute("DELETE FROM sessions WHERE expires<?", [ts])?;
+            c.execute(
+                "INSERT INTO sessions(token,expires,created,refreshed) VALUES(?,?,?,?)",
+                params![token, expires, ts, ts],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+    pub async fn session_meta(&self, token: String) -> Result<Option<(i64, i64, i64)>> {
+        self.call(move |c| {
+            let ts = now();
+            Ok(c.query_row(
+                "SELECT created,expires,refreshed FROM sessions WHERE token=? AND expires>?",
+                params![token, ts],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?)
+        })
+        .await
+    }
+    pub async fn refresh_session(&self, token: String, new_expires: i64) -> Result<bool> {
+        self.call(move |c| {
+            let ts = now();
+            let updated = c.execute(
+                "UPDATE sessions SET expires=?,refreshed=? WHERE token=? AND expires>?",
+                params![new_expires, ts, token, ts],
+            )?;
+            Ok(updated > 0)
+        })
+        .await
+    }
+    pub async fn flow_count(&self) -> Result<i64> {
+        self.call(|c| Ok(c.query_row("SELECT count(*) FROM flows", [], |r| r.get(0))?))
+            .await
+    }
+    pub async fn has_session(&self, token: String) -> Result<bool> {
+        self.call(move |c| {
+            Ok(c.query_row(
+                "SELECT expires>? FROM sessions WHERE token=?",
+                params![now(), token],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(false))
+        })
+        .await
+    }
+    pub async fn delete_session(&self, token: String) -> Result<()> {
+        self.call(move |c| {
+            c.execute("DELETE FROM sessions WHERE token=?", [token])?;
+            Ok(())
+        })
+        .await
+    }
+    pub async fn clear_sessions(&self) -> Result<()> {
+        self.call(|c| {
+            c.execute("DELETE FROM sessions", [])?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn begin(
+        &self,
+        mut row: Flow,
+        meta: Metadata,
+        request_headers: String,
+        body: Vec<u8>,
+        salt: Vec<u8>,
+    ) -> Result<()> {
+        self.call(move|c|{
+            // Resolve explicit Responses API chaining only within the same route and key.
+            if row.session.is_empty() {
+                if let Some(prev)=meta.previous_response_id {
+                    let parent:Option<String>=c.query_row("SELECT session FROM flows WHERE route=? AND key_id=? AND response_id=? ORDER BY started DESC LIMIT 1",params![row.route,row.key_id,prev],|r|r.get(0)).optional()?;
+                    row.session=parent.filter(|s|!s.is_empty()).unwrap_or_else(||fingerprint(&salt,&format!("response:{}:{}:{prev}",row.route,row.key_id)));
+                    row.session_source="previous_response_id".into();
+                }
+            } else {
+                // Scope even shared affinity ids to the configured route.
+                row.session=fingerprint(&salt,&format!("{}:{}",row.route,row.session));
+            }
+            c.execute("INSERT INTO flows(id,started,route,host,method,path,standard,model,key_id,key_mask,session,session_source,req_bytes,req_truncated,request_headers,request_body,preview_role,preview_text) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            params![row.id,row.started,row.route,row.host,row.method,row.path,row.standard,row.model,row.key_id,row.key_mask,row.session,row.session_source,row.req_bytes,row.req_truncated,request_headers,body,row.preview_role,row.preview_text])?;
+            Ok(())
+        }).await
+    }
+    pub async fn headers(
+        &self,
+        id: String,
+        status: i64,
+        ct: String,
+        headers: String,
+    ) -> Result<()> {
+        self.call(move |c| {
+            c.execute(
+                "UPDATE flows SET status=?,content_type=?,response_headers=? WHERE id=?",
+                params![status, ct, headers, id],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+    pub async fn chunk(
+        &self,
+        id: String,
+        seq: i64,
+        data: Vec<u8>,
+        total: i64,
+        truncated: bool,
+    ) -> Result<()> {
+        self.call(move |c| {
+            let tx = c.transaction()?;
+            if !data.is_empty() {
+                tx.execute(
+                    "INSERT INTO chunks(flow_id,seq,data) VALUES(?,?,?)",
+                    params![id, seq, data],
+                )?;
+            }
+            tx.execute(
+                "UPDATE flows SET res_bytes=?,res_truncated=? WHERE id=?",
+                params![total, truncated, id],
+            )?;
+            tx.commit()?;
+            Ok(())
+        })
+        .await
+    }
+    pub async fn set_response_id(&self, id: String, rid: String, salt: Vec<u8>) -> Result<()> {
+        self.call(move|c|{
+        let (route,key,session):(String,String,String)=c.query_row("SELECT route,key_id,session FROM flows WHERE id=?",[&id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+        let s=if session.is_empty(){fingerprint(&salt,&format!("response:{route}:{key}:{rid}"))}else{session};
+        c.execute("UPDATE flows SET response_id=?,session=?,session_source=CASE WHEN session_source='' THEN 'response_id' ELSE session_source END WHERE id=?",params![rid,s,id])?;Ok(())
+    }).await
+    }
+    pub async fn finish(
+        &self,
+        id: String,
+        state: &'static str,
+        error: Option<String>,
+        total: i64,
+        truncated: bool,
+    ) -> Result<()> {
+        self.call(move|c|{c.execute("UPDATE flows SET finished=?,state=?,error=?,res_bytes=?,res_truncated=? WHERE id=?",params![now(),state,error,total,truncated,id])?;Ok(())}).await
+    }
+    pub async fn list(&self, f: Filter) -> Result<List> {
+        self.call(move |c| {
+            let mut cond = Vec::new();
+            let mut args = Vec::<SqlValue>::new();
+            for (column, val) in [("host", f.host), ("key_id", f.key), ("model", f.model)] {
+                if let Some(v) = val.filter(|s| !s.is_empty()) {
+                    cond.push(format!("{column}=?"));
+                    args.push(v.into())
+                }
+            }
+            if let Some(v) = f.standard.filter(|s| !s.is_empty()) {
+                if v == "openai-family" {
+                    cond.push("standard IN ('openai','openai-response')".into());
+                } else {
+                    cond.push("standard=?".into());
+                    args.push(v.into());
+                }
+            }
+            if let Some(v) = f.from {
+                cond.push("started>=?".into());
+                args.push(v.into())
+            }
+            if let Some(v) = f.to {
+                cond.push("started<=?".into());
+                args.push(v.into())
+            }
+            let wh = if cond.is_empty() {
+                String::new()
+            } else {
+                format!(" WHERE {}", cond.join(" AND "))
+            };
+            let total = c.query_row(
+                &format!("SELECT count(*) FROM flows{wh}"),
+                params_from_iter(args.iter()),
+                |r| r.get(0),
+            )?;
+            args.push((f.limit.unwrap_or(100).clamp(1, 500) as i64).into());
+            args.push((f.offset.unwrap_or(0).min(1_000_000) as i64).into());
+            let mut s = c.prepare(&format!(
+                "SELECT {COLS} FROM flows{wh} ORDER BY started DESC,id DESC LIMIT ? OFFSET ?"
+            ))?;
+            let items = s
+                .query_map(params_from_iter(args.iter()), row_flow)?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(List { items, total })
+        })
+        .await
+    }
+    pub async fn facets(&self) -> Result<Facets> {
+        self.call(|c|{
+        fn strings(c:&Connection,sql:&str)->Result<Vec<String>>{let mut s=c.prepare(sql)?;Ok(s.query_map([],|r|r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?)}
+        let hosts=strings(c,"SELECT DISTINCT host FROM flows ORDER BY host LIMIT 1000")?;
+        let models=strings(c,"SELECT DISTINCT model FROM flows WHERE model<>'' ORDER BY model LIMIT 1000")?;
+        let mut s=c.prepare("SELECT DISTINCT key_id,key_mask FROM flows WHERE key_id<>'' ORDER BY key_mask LIMIT 1000")?;
+        let keys=s.query_map([],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut s=c.prepare("SELECT standard,count(*) FROM flows GROUP BY standard ORDER BY standard")?;
+        let standards=s.query_map([],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(Facets{hosts,models,keys,standards})
+    }).await
+    }
+    pub async fn detail(&self, id: String) -> Result<Option<Detail>> {
+        self.call(move|c|{
+        let base=c.query_row(&format!("SELECT {COLS},response_headers,request_body FROM flows WHERE id=?"),[&id],|r|Ok((row_flow(r)?,r.get::<_,String>(23)?,r.get::<_,String>(24)?,r.get::<_,Vec<u8>>(25)?))).optional()?;
+        let Some((flow,h1,h2,req))=base else{return Ok(None)};
+        let mut s=c.prepare("SELECT data FROM chunks WHERE flow_id=? ORDER BY seq")?;
+        let mut res=Vec::new(); let mut rows=s.query([&id])?;while let Some(r)=rows.next()?{res.extend(r.get::<_,Vec<u8>>(0)?);}
+        Ok(Some(Detail{flow,request_headers:serde_json::from_str(&h1)?,response_headers:serde_json::from_str(&h2)?,request_body:String::from_utf8_lossy(&req).into_owned(),response_body:String::from_utf8_lossy(&res).into_owned()}))
+    }).await
+    }
+    pub async fn raw_body(&self, id: String, request: bool) -> Result<Option<Vec<u8>>> {
+        self.call(move |c| {
+            if request {
+                return Ok(c
+                    .query_row("SELECT request_body FROM flows WHERE id=?", [id], |r| {
+                        r.get(0)
+                    })
+                    .optional()?);
+            }
+            if !c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM flows WHERE id=?)",
+                [&id],
+                |r| r.get::<_, bool>(0),
+            )? {
+                return Ok(None);
+            }
+            let mut s = c.prepare("SELECT data FROM chunks WHERE flow_id=? ORDER BY seq")?;
+            let mut res = Vec::new();
+            let mut rows = s.query([id])?;
+            while let Some(r) = rows.next()? {
+                res.extend(r.get::<_, Vec<u8>>(0)?);
+            }
+            Ok(Some(res))
+        })
+        .await
+    }
+    pub async fn delete_flow(&self, id: String) -> Result<()> {
+        self.call(move |c| {
+            c.execute("DELETE FROM flows WHERE id=? AND state<>'pending'", [id])?;
+            Ok(())
+        })
+        .await
+    }
+}

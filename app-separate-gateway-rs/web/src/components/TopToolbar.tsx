@@ -1,0 +1,205 @@
+import { useEffect, useRef, useState } from "react";
+import { useTheme, type ThemeMode } from "../theme";
+
+function ThemeIcon({ mode }: { mode: ThemeMode }) {
+  if (mode === "light") {
+    return (
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <circle cx="8" cy="8" r="3" stroke="currentColor" strokeWidth="1.35" />
+        <path
+          d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1.05 1.05M11.35 11.35l1.05 1.05M12.4 3.6l-1.05 1.05M4.65 11.35 3.6 12.4"
+          stroke="currentColor"
+          strokeWidth="1.35"
+          strokeLinecap="round"
+        />
+      </svg>
+    );
+  }
+  if (mode === "dark") {
+    return (
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path
+          d="M13.2 9.9A5.5 5.5 0 0 1 6.1 2.8a5.5 5.5 0 1 0 7.1 7.1Z"
+          stroke="currentColor"
+          strokeWidth="1.35"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle cx="8" cy="8" r="5.5" stroke="currentColor" strokeWidth="1.35" />
+      <path d="M8 2.5a5.5 5.5 0 0 1 0 11V2.5Z" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function TopToolbar({
+  page,
+  onPageChange,
+  listCollapsed,
+  refreshing,
+  live,
+  pollSeconds,
+  onLiveChange,
+  onRefresh,
+}: {
+  page: "flows" | "settings";
+  onPageChange: (p: "flows" | "settings") => void;
+  listCollapsed: boolean;
+  refreshing: boolean;
+  live: boolean;
+  pollSeconds: number;
+  onLiveChange: (v: boolean) => void;
+  onRefresh: () => void;
+}) {
+  const { mode, setMode } = useTheme();
+  const [themeOpen, setThemeOpen] = useState(false);
+  const themeRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!themeOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (themeRef.current && !themeRef.current.contains(e.target as Node)) {
+        setThemeOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setThemeOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [themeOpen]);
+
+  return (
+    <header className="cf-toolbar">
+      <div className="cf-toolbar__left">
+        <button
+          type="button"
+          className="cf-brand-btn"
+          title="LLM Better View Gateway"
+          onClick={() => onPageChange("flows")}
+        >
+          <img
+            src={listCollapsed ? "/favicon.png" : "/logo.png"}
+            alt="LLM Better View"
+            className="cf-brand-logo"
+          />
+          {!listCollapsed && (
+            <>
+              <span className="cf-brand__title">LLM Better View</span>
+              <span className="cf-brand__tag">Gateway</span>
+            </>
+          )}
+        </button>
+      </div>
+
+      <div className="cf-toolbar__right">
+        {page === "flows" && (
+          <>
+            <button
+              type="button"
+              className="cf-icon-btn"
+              title="Refresh now"
+              aria-label="Refresh now"
+              disabled={refreshing}
+              onClick={onRefresh}
+            >
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 16 16"
+                fill="none"
+                className={refreshing ? "is-spinning" : ""}
+                aria-hidden="true"
+              >
+                <path
+                  d="M13.25 8a5.25 5.25 0 1 1-1.38-3.55M13.25 2.75v2.75H10.5"
+                  stroke="currentColor"
+                  strokeWidth="1.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
+
+            <button
+              type="button"
+              className={`cf-live-pill ${live ? "is-live" : ""}`}
+              aria-pressed={live}
+              title={`Toggle automatic polling every ${pollSeconds}s (configurable in Settings)`}
+              onClick={() => onLiveChange(!live)}
+            >
+              <span className="cf-live-dot" aria-hidden="true" />
+              <span>{live ? "Live" : "Paused"}</span>
+            </button>
+          </>
+        )}
+
+        <div className="cf-popover-anchor" ref={themeRef}>
+          <button
+            type="button"
+            className="cf-icon-btn"
+            title={`Theme: ${mode}`}
+            aria-label="Color theme"
+            aria-expanded={themeOpen}
+            onClick={() => setThemeOpen((o) => !o)}
+          >
+            <ThemeIcon mode={mode} />
+          </button>
+
+          {themeOpen && (
+            <div className="cf-popover cf-popover--right cf-popover--sm" role="menu">
+              {(
+                [
+                  ["light", "Light"],
+                  ["system", "Auto"],
+                  ["dark", "Dark"],
+                ] as const
+              ).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  className={`cf-popover__item ${mode === val ? "is-active" : ""}`}
+                  onClick={() => {
+                    setMode(val);
+                    setThemeOpen(false);
+                  }}
+                >
+                  <span className="cf-popover__label">
+                    <ThemeIcon mode={val} />
+                    {label}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <button
+          type="button"
+          className={`cf-icon-btn ${page === "settings" ? "is-active" : ""}`}
+          title={page === "settings" ? "Back to traffic" : "Settings"}
+          aria-label="Settings"
+          aria-pressed={page === "settings"}
+          onClick={() => onPageChange(page === "settings" ? "flows" : "settings")}
+        >
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path
+              d="M6.7 2.2h2.6l.35 1.55a4.6 4.6 0 0 1 1.15.66l1.5-.48 1.3 2.25-1.15 1.07c.05.24.08.5.08.75s-.03.51-.08.75l1.15 1.07-1.3 2.25-1.5-.48a4.6 4.6 0 0 1-1.15.66l-.35 1.55H6.7l-.35-1.55a4.6 4.6 0 0 1-1.15-.66l-1.5.48-1.3-2.25 1.15-1.07A4.8 4.8 0 0 1 3.47 8c0-.25.03-.51.08-.75L2.4 6.18l1.3-2.25 1.5.48c.35-.27.74-.5 1.15-.66L6.7 2.2Z"
+              stroke="currentColor"
+              strokeWidth="1.25"
+              strokeLinejoin="round"
+            />
+            <circle cx="8" cy="8" r="1.9" stroke="currentColor" strokeWidth="1.25" />
+          </svg>
+        </button>
+      </div>
+    </header>
+  );
+}
