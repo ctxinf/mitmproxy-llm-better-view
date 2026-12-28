@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - '*'
+      - '!rust-service-v*'
 
 jobs:
   build-and-release:

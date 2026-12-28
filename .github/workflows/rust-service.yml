@@ -1,0 +1,142 @@
+name: Rust service CI and release
+
+on:
+  pull_request:
+    paths:
+      - 'rust-service/**'
+      - 'src/lib/transfer/**'
+      - 'src/types/**'
+      - '.github/workflows/rust-service.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'rust-service/**'
+      - 'src/lib/transfer/**'
+      - 'src/types/**'
+      - '.github/workflows/rust-service.yml'
+    tags:
+      - 'rust-service-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, target: linux-x86_64, archive: tar.gz}
+          - {os: ubuntu-24.04-arm, target: linux-aarch64, archive: tar.gz}
+          - {os: macos-latest, target: macos-aarch64, archive: tar.gz}
+          - {os: windows-latest, target: windows-x86_64, archive: zip}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: rust-service/web/package-lock.json
+      - name: Build and test React UI
+        working-directory: rust-service/web
+        run: |
+          npm ci
+          npm test
+          npm run build
+      - name: Install stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Test and compile embedded binary
+        working-directory: rust-service
+        run: |
+          cargo test --locked
+          cargo build --release --locked
+      - name: Local proxy integration (Linux)
+        if: runner.os == 'Linux'
+        working-directory: rust-service
+        run: python3 tests/integration.py target/release/llm-better-view
+      - name: Package Unix release
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          mkdir -p out
+          mkdir -p package
+          cp rust-service/target/release/llm-better-view rust-service/README.md LICENSE package/
+          tar -czf "out/llm-better-view-${{ matrix.target }}.tar.gz" -C package llm-better-view README.md LICENSE
+      - name: Package Windows release
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out
+          New-Item -ItemType Directory -Force package
+          Copy-Item rust-service/target/release/llm-better-view.exe,rust-service/README.md,LICENSE package
+          Compress-Archive -Path package/* -DestinationPath "out/llm-better-view-${{ matrix.target }}.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: out/*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/rust-service-v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - name: Publish binary assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd release
+          sha256sum *.tar.gz *.zip > SHA256SUMS
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" ./* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" ./* --verify-tag --generate-notes --title "LLM Better View Service ${GITHUB_REF_NAME#rust-service-v}"
+          fi
+
+  docker:
+    if: startsWith(github.ref, 'refs/tags/rust-service-v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Image name
+        id: image
+        shell: bash
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}-service" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          images: ${{ steps.image.outputs.name }}
+          tags: |
+            type=match,pattern=rust-service-v(.*),group=1
+            type=raw,value=latest
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: rust-service/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
