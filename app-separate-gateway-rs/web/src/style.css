@@ -3515,8 +3515,18 @@ select:focus-visible {
 }
 
 .llm-reasoning-details__body {
-  padding-top: 2px;
-  color: var(--cf-text-secondary);
+  margin-top: 3px;
+  padding: 2px 0 2px 10px;
+  border-left: 3px solid #8b5cf6;
+  font-style: italic;
+  color: var(--cf-text-muted);
+  opacity: 0.85;
+}
+
+.llm-reasoning-details__body .llm-prose,
+.llm-reasoning-details__body .llm-code-pre {
+  font-style: italic;
+  color: var(--cf-text-muted);
 }
 
 /* Floating Right-Center Message Navigator (translucent, borderless, unobtrusive) */
