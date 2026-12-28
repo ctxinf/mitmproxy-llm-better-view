@@ -1,0 +1,11 @@
+/target/
+/web/node_modules/
+/web/dist/
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+.env
+
+__pycache__/
+*.pyc

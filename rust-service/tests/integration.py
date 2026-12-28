@@ -1,0 +1,227 @@
+"""Run the actual embedded binary against local synthetic HTTP and SSE upstreams."""
+import contextlib
+import http.client
+import http.server
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import sqlite3
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+
+BIN = str(Path(sys.argv[1]).resolve())
+FAKE_KEY = "synthetic-key-not-a-real-credential"
+PASSWORD = "test"
+stream_last_sent = threading.Event()
+seen = []
+
+class Mock(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *args): pass
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        obj = json.loads(body)
+        seen.append((self.path, self.headers.get("Authorization"), obj))
+        if self.path.split("?")[0].endswith("/responses") and obj.get("stream"):
+            rid = "resp_second" if obj.get("previous_response_id") else "resp_first"
+            event = lambda typ, content: ("event: " + typ + "\ndata: " + json.dumps(content) + "\n\n").encode()
+            chunks = [
+                event("response.created", {"type":"response.created","response":{"id":rid,"object":"response","output":[]}}),
+                event("response.completed", {"type":"response.completed","response":{"id":rid,"object":"response","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"answer"}]}]}})
+            ]
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(sum(map(len,chunks))))
+            self.end_headers()
+            self.wfile.write(chunks[0]);self.wfile.flush()
+            time.sleep(0.7)
+            stream_last_sent.set()
+            self.wfile.write(chunks[1]);self.wfile.flush()
+        else:
+            result = json.dumps({"ok": True, "echo":obj}).encode()
+            self.send_response(201)
+            self.send_header("Content-Type","application/json")
+            self.send_header("Set-Cookie","upstream-secret-cookie=synthetic")
+            self.send_header("Content-Length",str(len(result)))
+            self.end_headers()
+            self.wfile.write(result);self.wfile.flush()
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1",0))
+        return s.getsockname()[1]
+
+def request(port,path,method="GET",body=None,cookie=None,headers=None,tls=False):
+    conn = (http.client.HTTPSConnection("127.0.0.1",port,context=ssl._create_unverified_context(),timeout=8)
+            if tls else http.client.HTTPConnection("127.0.0.1",port,timeout=8))
+    h = dict(headers or {})
+    if body is not None:
+        h["Content-Type"]="application/json"
+        body=json.dumps(body)
+    if cookie: h["Cookie"]=cookie
+    conn.request(method,path,body,h)
+    resp=conn.getresponse()
+    result=(resp.status,dict(resp.getheaders()),resp.read())
+    conn.close()
+    return result
+
+def data(*args, status=200, **kwargs):
+    actual,headers,body=request(*args,**kwargs)
+    assert actual==status,(actual,status,body[:300])
+    return json.loads(body) if body else None
+
+@contextlib.contextmanager
+def server(tmp,db,port,extra=(),password=None,tls=False):
+    # Run away from the checkout. Static files must be embedded.
+    env=dict(os.environ)
+    env.pop("LLMV_ADMIN_PASSWORD",None)
+    if password is not None: env["LLMV_ADMIN_PASSWORD"]=password
+    log=Path(tmp)/f"server-{port}.log"
+    with log.open("wb") as fp:
+        p=subprocess.Popen([BIN,"--db",str(db),"--listen","127.0.0.1","--port",str(port),*extra],cwd=tmp,env=env,stdout=fp,stderr=fp)
+        try:
+            for _ in range(100):
+                if p.poll() is not None: raise AssertionError(log.read_text())
+                try:
+                    if request(port,"/","GET",tls=tls)[0]==200: break
+                except (OSError,http.client.HTTPException): pass
+                time.sleep(0.1)
+            else: raise AssertionError("server failed to start: "+log.read_text())
+            yield
+        finally:
+            if p.poll() is None:
+                p.terminate()
+                try:p.wait(5)
+                except subprocess.TimeoutExpired:p.kill();p.wait()
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="llmv-test-") as tmp:
+        db=Path(tmp)/"flows.sqlite"
+        upstream=http.server.ThreadingHTTPServer(("127.0.0.1",0),Mock)
+        thread=threading.Thread(target=upstream.serve_forever,daemon=True);thread.start()
+        port=free_port()
+        try:
+            with server(tmp,db,port,password=PASSWORD):
+                status,headers,html=request(port,"/")
+                assert status==200 and b"LLM Better View" in html
+                js=re.search(rb'src="(/assets/[^"]+\.js)"',html)
+                assert js and request(port,js.group(1).decode())[0]==200
+                assert request(port,"/_admin/flows")[0]==401
+                assert request(port,"/_admin/login","POST",{"password":"wrong"})[0]==401
+                status,headers,_=request(port,"/_admin/login","POST",{"password":PASSWORD})
+                assert status==200
+                cookie=headers.get("set-cookie") or headers.get("Set-Cookie")
+                assert cookie and "HttpOnly" in cookie and "SameSite=Strict" in cookie
+                cookie=cookie.split(";",1)[0]
+                assert data(port,"/_admin/session",cookie=cookie)["authenticated"]
+                url=f"http://127.0.0.1:{upstream.server_port}/base"
+                r={"name":"local","upstream":url,"enabled":True}
+                assert request(port,"/_admin/routes","PUT",r,cookie,{"Origin":"https://other.test"})[0]==403
+                assert request(port,"/_admin/routes","PUT",r,cookie)[0]==204
+                assert data(port,"/_admin/routes",cookie=cookie)[0]==r
+                auth={"Authorization":"Bearer "+FAKE_KEY,"X-Session-Id":"thread-A"}
+                for i in range(2):
+                    result=data(port,"/proxy/local/v1/chat/completions?key=synthetic-query-key","POST",{"model":"mock-chat","messages":[{"role":"user","content":str(i)}]},headers=auth,status=201)
+                    assert result["ok"]
+                assert seen[-1][0]=="/base/v1/chat/completions?key=synthetic-query-key"
+                assert seen[-1][1]=="Bearer "+FAKE_KEY
+                data(port,"/proxy/local/v1/messages","POST",{"model":"mock-claude","messages":[]},headers={"X-DeepSeek-Harness-Session-Id":"dsh-test","x-api-key":FAKE_KEY},status=201)
+                data(port,"/proxy/local/v1beta/models/gemini-test:generateContent","POST",{"contents":[]},status=201)
+                for i in range(2):
+                    stream_last_sent.clear()
+                    c=http.client.HTTPConnection("127.0.0.1",port,timeout=8)
+                    body={"model":"mock-responses","input":"test","stream":True}
+                    if i: body["previous_response_id"]="resp_first"
+                    c.request("POST","/proxy/local/v1/responses",json.dumps(body),{"Content-Type":"application/json","Authorization":"Bearer "+FAKE_KEY})
+                    res=c.getresponse()
+                    assert res.status==200
+                    first=res.readline()
+                    assert b"response.created" in first and not stream_last_sent.is_set(),"SSE was buffered until end"
+                    rest=res.read()
+                    assert b"response.completed" in rest
+                    c.close()
+                all_flows=data(port,"/_admin/flows",cookie=cookie)
+                assert all_flows["total"]==6,all_flows["total"]
+                items=all_flows["items"]
+                chat=[x for x in items if x["standard"]=="openai"]
+                rsp=[x for x in items if x["standard"]=="openai-response"]
+                assert all(x["state"]=="complete" for x in items),[(x["state"],x["path"]) for x in items]
+                assert len(chat)==2 and chat[0]["session"]==chat[1]["session"] and chat[0]["session"]
+                assert len(rsp)==2 and rsp[0]["session"]==rsp[1]["session"] and rsp[0]["session"]
+                assert any(x["standard"]=="claude" for x in items)
+                assert any(x["standard"]=="gemini" and x["model"]=="gemini-test" for x in items)
+                assert data(port,"/_admin/flows?standard=openai-family",cookie=cookie)["total"]==4
+                assert data(port,"/_admin/flows?model=mock-chat",cookie=cookie)["total"]==2
+                assert data(port,"/_admin/flows?key="+chat[0]["key_id"],cookie=cookie)["total"]==5
+                assert data(port,"/_admin/flows?host="+urllib.parse.quote(chat[0]["host"]),cookie=cookie)["total"]==6
+                assert data(port,"/_admin/flows?from="+str(int(time.time()*1000)+100000),cookie=cookie)["total"]==0
+                assert data(port,"/_admin/flows?limit=1&offset=1",cookie=cookie)["total"]==6
+                f=data(port,"/_admin/flows/"+chat[0]["id"],cookie=cookie)
+                assert "synthetic-query-key" not in f["path"]
+                assert FAKE_KEY not in json.dumps(f["request_headers"])
+                assert "upstream-secret-cookie" not in json.dumps(f["response_headers"])
+                assert "synthetic" not in f["key_mask"]
+                assert json.loads(f["request_body"])["model"]=="mock-chat"
+                raw=request(port,"/_admin/flows/"+rsp[0]["id"]+"/body/response",cookie=cookie)
+                assert raw[0]==200 and b"response.completed" in raw[2]
+                settings=data(port,"/_admin/settings",cookie=cookie)
+                settings["capture_bytes"]=8
+                assert request(port,"/_admin/settings","PUT",settings,cookie)[0]==200
+                result=data(port,"/proxy/local/v1/chat/completions","POST",{"model":"truncation-test","messages":[{"role":"user","content":"long text"}]},headers=auth,status=201)
+                assert result["echo"]["messages"][0]["content"]=="long text"
+                truncated=data(port,"/_admin/flows?model=truncation-test",cookie=cookie)["items"][0]
+                assert truncated["req_truncated"] and truncated["res_truncated"]
+                settings["auth_enabled"]=False
+                assert request(port,"/_admin/settings","PUT",settings,cookie)[0]==200
+                assert data(port,"/_admin/session")["authenticated"]
+                print("PASS embedded UI, login, CSRF, dynamic routes, streaming SSE, protocol/session groups, filters, credential redaction, capture limits")
+            # Worker restart must preserve DB contents and no-login settings.
+            with server(tmp,db,port):
+                assert data(port,"/_admin/flows")["total"]==7
+                assert data(port,"/_admin/routes")[0]["name"]=="local"
+                settings=data(port,"/_admin/settings");assert not settings["auth_enabled"]
+                settings["auth_enabled"]=True
+                assert request(port,"/_admin/settings","PUT",settings)[0]==200
+                assert request(port,"/_admin/flows")[0]==401
+                print("PASS persistence across restart and auth switch")
+            with sqlite3.connect(db) as conn:
+                assert conn.execute("select count(*) from flows").fetchone()[0]==7
+                assert conn.execute("select v from kv where k='password_hash'").fetchone()[0].startswith("$argon2")
+                assert FAKE_KEY not in "".join(row[0] for row in conn.execute("select request_headers from flows"))
+            # Inbound TLS listener and Secure cookie; synthetic self-signed certificate only.
+            cert=Path(tmp)/"cert.pem";key=Path(tmp)/"key.pem"
+            ca=Path(tmp)/"ca.pem";ca_key=Path(tmp)/"ca-key.pem";csr=Path(tmp)/"leaf.csr";ext=Path(tmp)/"leaf.ext"
+            ext.write_text("subjectAltName=IP:127.0.0.1\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\n")
+            def openssl(*args):subprocess.run(["openssl",*map(str,args)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            openssl("req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=Mock CA","-keyout",ca_key,"-out",ca,"-addext","basicConstraints=critical,CA:TRUE")
+            openssl("req","-new","-newkey","rsa:2048","-nodes","-subj","/CN=127.0.0.1","-keyout",key,"-out",csr)
+            openssl("x509","-req","-in",csr,"-CA",ca,"-CAkey",ca_key,"-CAcreateserial","-out",cert,"-days","1","-extfile",ext)
+            https_upstream=http.server.ThreadingHTTPServer(("127.0.0.1",0),Mock)
+            ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);ctx.load_cert_chain(cert,key)
+            https_upstream.socket=ctx.wrap_socket(https_upstream.socket,server_side=True)
+            threading.Thread(target=https_upstream.serve_forever,daemon=True).start()
+            tls_port=free_port()
+            try:
+                with server(tmp,db,tls_port,extra=("--tls-cert",str(cert),"--tls-key",str(key),"--upstream-ca",str(ca)),tls=True):
+                    assert request(tls_port,"/",tls=True)[0]==200
+                    status,headers,_=request(tls_port,"/_admin/login","POST",{"password":PASSWORD},tls=True)
+                    cookie=(headers.get("set-cookie") or headers.get("Set-Cookie"))
+                    assert status==200 and "Secure" in cookie
+                    route={"name":"tls-test","upstream":f"https://127.0.0.1:{https_upstream.server_port}","enabled":True}
+                    assert request(tls_port,"/_admin/routes","PUT",route,cookie.split(";",1)[0],tls=True)[0]==204
+                    result=data(tls_port,"/proxy/tls-test/v1/chat/completions","POST",{"model":"tls-test","messages":[]},tls=True,status=201)
+                    assert result["ok"]
+                print("PASS inbound HTTPS, Secure cookie and validated HTTPS upstream")
+            finally:
+                https_upstream.shutdown();https_upstream.server_close()
+        finally:
+            upstream.shutdown();upstream.server_close()
+
+if __name__=="__main__": main()

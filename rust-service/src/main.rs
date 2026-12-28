@@ -1,0 +1,323 @@
+mod auth;
+mod classify;
+mod db;
+mod proxy;
+
+use anyhow::{Context, Result, bail};
+use auth::{ApiResult, Error, bad, check_mutation, hash_password, random_token, require};
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Path, Query, State},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{any, delete, get, post},
+};
+use clap::Parser;
+use db::{Db, Filter, Route, Settings};
+use rust_embed::RustEmbed;
+use serde::Deserialize;
+use serde_json::json;
+use std::{
+    net::{IpAddr, SocketAddr},
+    path::PathBuf,
+    sync::Arc,
+};
+
+#[derive(Parser, Debug)]
+#[command(version, about = "LLM Better View standalone reverse proxy")]
+struct Args {
+    #[arg(long, default_value = "llm-view.sqlite")]
+    db: PathBuf,
+    #[arg(long, default_value = "127.0.0.1")]
+    listen: IpAddr,
+    #[arg(long, default_value_t = 9090)]
+    port: u16,
+    #[arg(long, env = "LLMV_ADMIN_PASSWORD", hide_env_values = true)]
+    admin_password: Option<String>,
+    /// Explicit first-run opt-in. Subsequent changes are made through the web UI.
+    #[arg(long)]
+    no_auth: bool,
+    #[arg(long, requires = "tls_key")]
+    tls_cert: Option<PathBuf>,
+    #[arg(long, requires = "tls_cert")]
+    tls_key: Option<PathBuf>,
+    /// Optional extra trusted CA certificate (PEM) for private HTTPS upstreams.
+    #[arg(long)]
+    upstream_ca: Option<PathBuf>,
+}
+#[derive(Clone)]
+struct App {
+    db: Db,
+    client: reqwest::Client,
+    salt: Vec<u8>,
+    secure_cookie: bool,
+    login_limit: Arc<tokio::sync::Semaphore>,
+}
+#[derive(RustEmbed)]
+#[folder = "web/dist/"]
+struct Assets;
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    // The DB and its WAL contain private conversations. Restrict new files by default.
+    #[cfg(unix)]
+    {
+        unsafe extern "C" {
+            fn umask(mask: u32) -> u32;
+        }
+        unsafe {
+            umask(0o077);
+        }
+    }
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .init();
+    // Explicitly use the same TLS crypto provider for the HTTP client and server.
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let args = Args::parse();
+    if let Some(parent) = args.db.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    let db = Db::open(&args.db)?;
+    if db.kv("settings").await?.is_none() {
+        let mut settings = Settings::default();
+        settings.auth_enabled = !args.no_auth;
+        if let Some(password) = args.admin_password {
+            if password.is_empty() {
+                bail!("Use --no-auth to explicitly disable login; password cannot be empty")
+            }
+            db.save_kv("password_hash", hash_password(password).await?)
+                .await?;
+        } else if settings.auth_enabled {
+            use std::io::IsTerminal;
+            if !std::io::stdin().is_terminal() {
+                bail!(
+                    "First startup requires LLMV_ADMIN_PASSWORD, --admin-password, or explicit --no-auth"
+                )
+            }
+            let pw = rpassword::prompt_password("Set initial admin password: ")?;
+            if pw.is_empty() {
+                bail!("Use --no-auth to disable login")
+            }
+            db.save_kv("password_hash", hash_password(pw).await?)
+                .await?;
+        }
+        db.save_kv("settings", serde_json::to_string(&settings)?)
+            .await?;
+    }
+    let salt = match db.kv("fingerprint_salt").await? {
+        Some(s) => hex::decode(s)?,
+        None => {
+            let s = random_token();
+            db.save_kv("fingerprint_salt", s.clone()).await?;
+            hex::decode(s)?
+        }
+    };
+    let secure_cookie = args.tls_cert.is_some();
+    if !db.settings().await?.auth_enabled && !args.listen.is_loopback() {
+        eprintln!("WARNING: admin authentication is disabled on a non-loopback listener");
+    }
+    let mut client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(std::time::Duration::from_secs(20))
+        .pool_idle_timeout(std::time::Duration::from_secs(90));
+    if let Some(ca) = args.upstream_ca {
+        let bytes = std::fs::read(ca).context("read upstream CA PEM")?;
+        for cert in reqwest::Certificate::from_pem_bundle(&bytes)? {
+            client = client.add_root_certificate(cert);
+        }
+    }
+    let client = client.build()?;
+    let app = App {
+        db,
+        client,
+        salt,
+        secure_cookie,
+        login_limit: Arc::new(tokio::sync::Semaphore::new(2)),
+    };
+    let admin = Router::new()
+        .route("/session", get(auth::session))
+        .route("/login", post(auth::login))
+        .route("/logout", post(auth::logout))
+        .route("/flows", get(list))
+        .route("/flows/{id}", get(detail).delete(delete_flow))
+        .route("/flows/{id}/body/{direction}", get(raw_body))
+        .route("/facets", get(facets))
+        .route("/settings", get(settings).put(save_settings))
+        .route("/routes", get(routes).put(save_route))
+        .route("/routes/{name}", delete(delete_route))
+        .layer(DefaultBodyLimit::max(128 * 1024))
+        .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("no-store"),
+        ));
+    let router = Router::new()
+        .nest("/_admin", admin)
+        .route("/proxy/{name}", any(proxy::at_root))
+        .route("/proxy/{name}/{*path}", any(proxy::with_path))
+        .route("/", get(index))
+        .route("/{*path}", get(asset))
+        .with_state(app);
+    let addr = SocketAddr::new(args.listen, args.port);
+    println!(
+        "LLM Better View listening on {}://{addr}",
+        if secure_cookie { "https" } else { "http" }
+    );
+    if let (Some(cert), Some(key)) = (args.tls_cert, args.tls_key) {
+        let config = axum_server::tls_rustls::RustlsConfig::from_pem_file(cert, key)
+            .await
+            .context("load TLS certificate/key")?;
+        axum_server::bind_rustls(addr, config)
+            .serve(router.into_make_service())
+            .await?;
+    } else {
+        let listener = tokio::net::TcpListener::bind(addr).await?;
+        axum::serve(listener, router)
+            .with_graceful_shutdown(async {
+                let _ = tokio::signal::ctrl_c().await;
+            })
+            .await?;
+    }
+    Ok(())
+}
+async fn index() -> Response {
+    serve_asset("index.html")
+}
+async fn asset(Path(path): Path<String>) -> Response {
+    serve_asset(&path)
+}
+fn serve_asset(path: &str) -> Response {
+    if let Some(a) = Assets::get(path) {
+        let kind = mime_guess::from_path(path)
+            .first_or_octet_stream()
+            .to_string();
+        ([(header::CONTENT_TYPE,kind),(header::CACHE_CONTROL,if path=="index.html"{"no-cache".into()}else{"public, max-age=3600".into()}),(header::CONTENT_SECURITY_POLICY,"default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'".into()),(header::X_CONTENT_TYPE_OPTIONS,"nosniff".into()),(header::REFERRER_POLICY,"no-referrer".into())],a.data.into_owned()).into_response()
+    } else {
+        StatusCode::NOT_FOUND.into_response()
+    }
+}
+async fn list(
+    State(a): State<App>,
+    h: HeaderMap,
+    Query(f): Query<Filter>,
+) -> ApiResult<Json<db::List>> {
+    require(&a, &h).await?;
+    Ok(Json(a.db.list(f).await?))
+}
+async fn facets(State(a): State<App>, h: HeaderMap) -> ApiResult<Json<db::Facets>> {
+    require(&a, &h).await?;
+    Ok(Json(a.db.facets().await?))
+}
+async fn detail(
+    State(a): State<App>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult<Json<db::Detail>> {
+    require(&a, &h).await?;
+    Ok(Json(a.db.detail(id).await?.ok_or_else(|| {
+        Error(StatusCode::NOT_FOUND, "Flow not found".into())
+    })?))
+}
+async fn delete_flow(
+    State(a): State<App>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult<StatusCode> {
+    require(&a, &h).await?;
+    check_mutation(&h)?;
+    a.db.delete_flow(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+async fn routes(State(a): State<App>, h: HeaderMap) -> ApiResult<Json<Vec<Route>>> {
+    require(&a, &h).await?;
+    Ok(Json(a.db.routes().await?))
+}
+async fn save_route(
+    State(a): State<App>,
+    h: HeaderMap,
+    Json(r): Json<Route>,
+) -> ApiResult<StatusCode> {
+    require(&a, &h).await?;
+    check_mutation(&h)?;
+    r.validate().map_err(|e| bad(e.to_string()))?;
+    a.db.save_route(r).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+async fn delete_route(
+    State(a): State<App>,
+    h: HeaderMap,
+    Path(name): Path<String>,
+) -> ApiResult<StatusCode> {
+    require(&a, &h).await?;
+    check_mutation(&h)?;
+    a.db.delete_route(name).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+async fn settings(State(a): State<App>, h: HeaderMap) -> ApiResult<Json<Settings>> {
+    require(&a, &h).await?;
+    Ok(Json(a.db.settings().await?))
+}
+#[derive(Deserialize)]
+struct UpdateSettings {
+    #[serde(flatten)]
+    settings: Settings,
+    password: Option<String>,
+}
+async fn save_settings(
+    State(a): State<App>,
+    h: HeaderMap,
+    Json(u): Json<UpdateSettings>,
+) -> ApiResult<Json<serde_json::Value>> {
+    require(&a, &h).await?;
+    check_mutation(&h)?;
+    u.settings.validate().map_err(|e| bad(e.to_string()))?;
+    let current = a.db.settings().await?;
+    if let Some(p) = u.password.as_ref() {
+        if p.is_empty() {
+            return Err(bad(
+                "Password cannot be empty; disable login explicitly instead",
+            ));
+        }
+        a.db.save_kv("password_hash", hash_password(p.clone()).await?)
+            .await?;
+    }
+    if u.settings.auth_enabled && a.db.kv("password_hash").await?.is_none() {
+        return Err(bad("Set an admin password before enabling login"));
+    }
+    if current.auth_enabled != u.settings.auth_enabled || u.password.is_some() {
+        a.db.clear_sessions().await?;
+    }
+    a.db.save_kv(
+        "settings",
+        serde_json::to_string(&u.settings).map_err(anyhow::Error::from)?,
+    )
+    .await?;
+    Ok(Json(json!({"ok":true})))
+}
+
+async fn raw_body(
+    State(a): State<App>,
+    h: HeaderMap,
+    Path((id, direction)): Path<(String, String)>,
+) -> ApiResult<Response> {
+    require(&a, &h).await?;
+    let request = match direction.as_str() {
+        "request" => true,
+        "response" => false,
+        _ => return Err(bad("Invalid direction")),
+    };
+    let bytes =
+        a.db.raw_body(id, request)
+            .await?
+            .ok_or_else(|| Error(StatusCode::NOT_FOUND, "Flow not found".into()))?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/octet-stream"),
+            (header::CONTENT_DISPOSITION, "attachment"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        bytes,
+    )
+        .into_response())
+}

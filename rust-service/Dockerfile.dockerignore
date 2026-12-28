@@ -1,0 +1,11 @@
+.git
+**/node_modules
+**/target
+**/dist
+**/*.sqlite
+**/*.sqlite-*
+**/*.db
+**/*.db-*
+**/.env
+samples
+sample-vue-init-repo
