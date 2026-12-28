@@ -34,6 +34,7 @@ function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [bootError, setBootError] = useState("");
   const [page, setPage] = useState<"flows" | "settings">("flows");
+  const [settingsTarget, setSettingsTarget] = useState<string | null>(null);
   const [live, setLive] = useState(true);
   const [pollSeconds, setPollSeconds] = useLocalStorageState<number>("llmv:v2:pollSeconds", 5);
 
@@ -267,11 +268,19 @@ function App() {
     <div className="cf-app">
       <TopToolbar
         page={page}
-        onPageChange={setPage}
+        onPageChange={(next) => {
+          setSettingsTarget(null);
+          setPage(next);
+        }}
+        onOpenRoutes={() => {
+          setSettingsTarget("settings-routes");
+          setPage("settings");
+        }}
         listCollapsed={listCollapsed}
         refreshing={refreshing}
         live={live}
         pollSeconds={pollSeconds}
+        routeCount={routes.length}
         onLiveChange={setLive}
         onRefresh={loadFlows}
       />
@@ -329,12 +338,24 @@ function App() {
                 role="separator"
                 aria-orientation="vertical"
                 aria-label="Resize list panel"
+                title="Drag to resize"
                 className={`cf-splitter ${dragging ? "is-dragging" : ""}`}
                 onPointerDown={(e) => {
                   e.preventDefault();
                   setDragging(true);
                 }}
-              />
+              >
+                <span className="cf-splitter__grip" aria-hidden="true">
+                  <svg width="8" height="16" viewBox="0 0 8 16" fill="currentColor">
+                    <circle cx="2.5" cy="3.5" r="1" />
+                    <circle cx="5.5" cy="3.5" r="1" />
+                    <circle cx="2.5" cy="8" r="1" />
+                    <circle cx="5.5" cy="8" r="1" />
+                    <circle cx="2.5" cy="12.5" r="1" />
+                    <circle cx="5.5" cy="12.5" r="1" />
+                  </svg>
+                </span>
+              </div>
             )}
 
             <div className="cf-detail-pane">
@@ -368,6 +389,8 @@ function App() {
           onPollSecondsChange={setPollSeconds}
           showFloatNav={showFloatNav}
           onShowFloatNavChange={setShowFloatNav}
+          targetSection={settingsTarget}
+          onTargetHandled={() => setSettingsTarget(null)}
           onSaved={() => {
             refreshSession();
             loadFlows();

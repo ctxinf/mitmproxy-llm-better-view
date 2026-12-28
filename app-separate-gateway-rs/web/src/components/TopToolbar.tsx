@@ -38,19 +38,23 @@ function ThemeIcon({ mode }: { mode: ThemeMode }) {
 export function TopToolbar({
   page,
   onPageChange,
+  onOpenRoutes,
   listCollapsed,
   refreshing,
   live,
   pollSeconds,
+  routeCount,
   onLiveChange,
   onRefresh,
 }: {
   page: "flows" | "settings";
   onPageChange: (p: "flows" | "settings") => void;
+  onOpenRoutes: () => void;
   listCollapsed: boolean;
   refreshing: boolean;
   live: boolean;
   pollSeconds: number;
+  routeCount: number;
   onLiveChange: (v: boolean) => void;
   onRefresh: () => void;
 }) {
@@ -137,6 +141,15 @@ export function TopToolbar({
             >
               <span className="cf-live-dot" aria-hidden="true" />
               <span>{live ? "Live" : "Paused"}</span>
+            </button>
+
+            <button
+              type="button"
+              className="cf-routes-pill cf-tabular"
+              title="Configure reverse proxy routes"
+              onClick={onOpenRoutes}
+            >
+              {routeCount} Routes
             </button>
           </>
         )}

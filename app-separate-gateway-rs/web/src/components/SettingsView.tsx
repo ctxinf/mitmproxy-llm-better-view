@@ -1,11 +1,108 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FocusEvent, type FormEvent } from "react";
 import { api } from "../api";
 import { formatDateTime } from "../grouping";
 import { copyText, notify } from "../hooks";
 import type { Route, Settings, SystemInfo } from "../types";
 import { Switch } from "./Switch";
 
-const emptyRoute: Route = { name: "", upstream: "https://", enabled: true };
+type Scheme = "https" | "http";
+
+interface RouteRow {
+  id: string;
+  savedName: string | null;
+  savedUpstream: string;
+  savedEnabled: boolean;
+  name: string;
+  scheme: Scheme;
+  host: string;
+  enabled: boolean;
+  error?: string;
+}
+
+let nextRowId = 1;
+function makeRowId() {
+  return `route-row-${nextRowId++}`;
+}
+
+function splitUpstream(upstream: string): { scheme: Scheme; host: string } {
+  const trimmed = upstream.trim();
+  if (/^http:\/\//i.test(trimmed)) {
+    return { scheme: "http", host: trimmed.slice(7) };
+  }
+  if (/^https:\/\//i.test(trimmed)) {
+    return { scheme: "https", host: trimmed.slice(8) };
+  }
+  return { scheme: "https", host: trimmed };
+}
+
+function buildUpstream(scheme: Scheme, host: string): string {
+  const cleaned = host.trim().replace(/^https?:\/\//i, "");
+  return `${scheme}://${cleaned}`;
+}
+
+function routeToRow(route: Route): RouteRow {
+  const { scheme, host } = splitUpstream(route.upstream);
+  return {
+    id: makeRowId(),
+    savedName: route.name,
+    savedUpstream: route.upstream,
+    savedEnabled: route.enabled,
+    name: route.name,
+    scheme,
+    host,
+    enabled: route.enabled,
+  };
+}
+
+function createEmptyRow(): RouteRow {
+  return {
+    id: makeRowId(),
+    savedName: null,
+    savedUpstream: "",
+    savedEnabled: true,
+    name: "",
+    scheme: "https",
+    host: "",
+    enabled: true,
+  };
+}
+
+function isRowDirty(row: RouteRow): boolean {
+  if (row.savedName === null) {
+    return row.name.trim() !== "" || row.host.trim() !== "";
+  }
+  return (
+    row.name.trim() !== row.savedName ||
+    buildUpstream(row.scheme, row.host) !== row.savedUpstream ||
+    row.enabled !== row.savedEnabled
+  );
+}
+
+function validateRow(row: RouteRow, allRows: RouteRow[]): string | null {
+  const name = row.name.trim();
+  const host = row.host.trim();
+  if (!name) return "Route name is required.";
+  if (name.length > 64 || !/^[a-zA-Z0-9_-]+$/.test(name)) {
+    return "Route name must be 1–64 ASCII letters, numbers, - or _.";
+  }
+  if (
+    allRows.some(
+      (other) => other.id !== row.id && (other.name.trim() === name || other.savedName === name),
+    )
+  ) {
+    return `Route "${name}" already exists.`;
+  }
+  if (!host) return "Destination host is required.";
+  try {
+    const u = new URL(buildUpstream(row.scheme, host));
+    if (!u.hostname || u.username || u.password || u.search || u.hash) {
+      return "Enter host[:port][/path] without credentials, query or fragment.";
+    }
+  } catch {
+    return "Invalid destination host.";
+  }
+  return null;
+}
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -47,6 +144,8 @@ export function SettingsView({
   onPollSecondsChange,
   showFloatNav,
   onShowFloatNavChange,
+  targetSection,
+  onTargetHandled,
   onSaved,
   onLogout,
 }: {
@@ -55,41 +154,212 @@ export function SettingsView({
   onPollSecondsChange: (sec: number) => void;
   showFloatNav: boolean;
   onShowFloatNavChange: (v: boolean) => void;
+  targetSection?: string | null;
+  onTargetHandled?: () => void;
   onSaved: () => void;
   onLogout: () => void;
 }) {
-  const [routes, setRoutes] = useState<Route[]>([]);
+  const [rows, setRows] = useState<RouteRow[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [info, setInfo] = useState<SystemInfo | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [highlightedSection, setHighlightedSection] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [draft, setDraft] = useState<Route>(emptyRoute);
   const [password, setPassword] = useState("");
-  const [editing, setEditing] = useState(false);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [savingRowId, setSavingRowId] = useState<string | null>(null);
+  const hostInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const pendingFocusId = useRef<string | null>(null);
 
   const origin = typeof window !== "undefined" ? window.location.origin : "";
 
-  const refresh = async () => {
-    const [r, s, sys] = await Promise.all([
-      api<Route[]>("/routes"),
-      api<Settings>("/settings"),
-      api<SystemInfo>("/info"),
-    ]);
-    setRoutes(r);
-    setSettings(s);
-    setInfo(sys);
-    setNowMs(Date.now());
+  const refresh = async (includeRoutes = true) => {
+    if (includeRoutes) {
+      const [r, s, sys] = await Promise.all([
+        api<Route[]>("/routes"),
+        api<Settings>("/settings"),
+        api<SystemInfo>("/info"),
+      ]);
+      setRows(r.length ? r.map(routeToRow) : [createEmptyRow()]);
+      setSettings(s);
+      setInfo(sys);
+      setNowMs(Date.now());
+    } else {
+      const [s, sys] = await Promise.all([
+        api<Settings>("/settings"),
+        api<SystemInfo>("/info"),
+      ]);
+      setSettings(s);
+      setInfo(sys);
+      setNowMs(Date.now());
+    }
   };
 
   useEffect(() => {
-    refresh().catch((e) => setError(e instanceof Error ? e.message : String(e)));
+    refresh(true)
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setLoaded(true));
   }, []);
+
+  useEffect(() => {
+    if (pendingFocusId.current) {
+      const el = hostInputRefs.current[pendingFocusId.current];
+      if (el) {
+        el.focus();
+        pendingFocusId.current = null;
+      }
+    }
+  }, [rows]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (!targetSection || !loaded) return;
+    let clearTimer: number | undefined;
+    const raf = window.requestAnimationFrame(() => {
+      const el = document.getElementById(targetSection);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "start" });
+        setHighlightedSection(targetSection);
+        clearTimer = window.setTimeout(() => setHighlightedSection(null), 1600);
+      }
+      onTargetHandled?.();
+    });
+    return () => {
+      window.cancelAnimationFrame(raf);
+      if (clearTimer !== undefined) window.clearTimeout(clearTimer);
+    };
+  }, [targetSection, loaded, onTargetHandled]);
+
+  function updateRow(id: string, patch: Partial<RouteRow>) {
+    setRows((prev) => prev.map((row) => (row.id === id ? { ...row, ...patch } : row)));
+  }
+
+  async function commitRow(row: RouteRow, toastMessage?: string) {
+    const validationError = validateRow(row, rows);
+    if (validationError) {
+      updateRow(row.id, { error: validationError });
+      return;
+    }
+
+    const name = row.name.trim();
+    const upstream = buildUpstream(row.scheme, row.host);
+    const payload: Route = { name, upstream, enabled: row.enabled };
+    const isNew = row.savedName === null;
+    const renamedFrom = row.savedName && row.savedName !== name ? row.savedName : null;
+
+    setError("");
+    setSavingRowId(row.id);
+    try {
+      await api("/routes", { method: "PUT", body: JSON.stringify(payload) });
+      if (renamedFrom) {
+        await api(`/routes/${encodeURIComponent(renamedFrom)}`, { method: "DELETE" });
+      }
+      const { scheme, host } = splitUpstream(upstream);
+      updateRow(row.id, {
+        savedName: name,
+        savedUpstream: upstream,
+        savedEnabled: row.enabled,
+        name,
+        scheme,
+        host,
+        error: undefined,
+      });
+      onSaved();
+      notify(toastMessage ?? (isNew ? `Route "${name}" added` : `Route "${name}" saved`));
+    } catch (err) {
+      updateRow(row.id, { error: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setSavingRowId(null);
+    }
+  }
+
+  function handleToggleRow(row: RouteRow, enabled: boolean) {
+    const updated: RouteRow = { ...row, enabled, error: undefined };
+    updateRow(row.id, { enabled, error: undefined });
+    if (row.savedName !== null || (row.name.trim() && row.host.trim())) {
+      void commitRow(
+        updated,
+        enabled ? `Route "${updated.name.trim()}" enabled` : `Route "${updated.name.trim()}" disabled`,
+      );
+    }
+  }
+
+  function handleSchemeChange(row: RouteRow, scheme: Scheme) {
+    const updated: RouteRow = { ...row, scheme, error: undefined };
+    updateRow(row.id, { scheme, error: undefined });
+    if (row.savedName !== null || (row.name.trim() && row.host.trim())) {
+      void commitRow(updated);
+    }
+  }
+
+  function handleHostChange(row: RouteRow, raw: string) {
+    if (/^http:\/\//i.test(raw)) {
+      updateRow(row.id, { scheme: "http", host: raw.slice(7), error: undefined });
+    } else if (/^https:\/\//i.test(raw)) {
+      updateRow(row.id, { scheme: "https", host: raw.slice(8), error: undefined });
+    } else {
+      updateRow(row.id, { host: raw, error: undefined });
+    }
+  }
+
+  function handleRowBlur(row: RouteRow, e: FocusEvent<HTMLDivElement>) {
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+    if (!isRowDirty(row)) return;
+    if (row.savedName === null && (!row.name.trim() || !row.host.trim())) return;
+    void commitRow(row);
+  }
+
+  function handleRowKeyDown(row: RouteRow, key: string) {
+    if (key === "Enter") {
+      void commitRow(row);
+    } else if (key === "Escape" && row.savedName !== null) {
+      const { scheme, host } = splitUpstream(row.savedUpstream);
+      updateRow(row.id, {
+        name: row.savedName,
+        scheme,
+        host,
+        enabled: row.savedEnabled,
+        error: undefined,
+      });
+    }
+  }
+
+  function handleAddRow() {
+    const fresh = createEmptyRow();
+    pendingFocusId.current = fresh.id;
+    setRows((prev) => [...prev, fresh]);
+  }
+
+  async function handleRemoveRow(row: RouteRow) {
+    if (row.savedName === null) {
+      setRows((prev) => prev.filter((item) => item.id !== row.id));
+      return;
+    }
+    if (
+      !window.confirm(
+        `Remove route "${row.savedName}"? Existing flow history will be preserved.`,
+      )
+    ) {
+      return;
+    }
+    setError("");
+    setSavingRowId(row.id);
+    try {
+      await api(`/routes/${encodeURIComponent(row.savedName)}`, { method: "DELETE" });
+      setRows((prev) => prev.filter((item) => item.id !== row.id));
+      onSaved();
+      notify(`Route "${row.savedName}" removed`);
+    } catch (err) {
+      updateRow(row.id, { error: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setSavingRowId(null);
+    }
+  }
 
   async function runAction(fn: () => Promise<unknown>, message: string) {
     setError("");
@@ -97,34 +367,13 @@ export function SettingsView({
     try {
       await fn();
       onSaved();
-      await refresh();
+      await refresh(false);
       notify(message);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
     }
-  }
-
-  function handleRouteSubmit(e: FormEvent) {
-    e.preventDefault();
-    const payload = { ...draft };
-    runAction(async () => {
-      await api("/routes", { method: "PUT", body: JSON.stringify(payload) });
-      setDraft(emptyRoute);
-      setEditing(false);
-    }, editing ? "Route updated" : "Route added");
-  }
-
-  function handleToggleRoute(route: Route, enabled: boolean) {
-    runAction(
-      () =>
-        api("/routes", {
-          method: "PUT",
-          body: JSON.stringify({ ...route, enabled }),
-        }),
-      enabled ? `Route "${route.name}" enabled` : `Route "${route.name}" disabled`,
-    );
   }
 
   function handleSettingsSubmit(e: FormEvent) {
@@ -153,6 +402,7 @@ export function SettingsView({
   }
 
   const totalDbBytes = info ? info.db_bytes + info.wal_bytes : 0;
+  const hasActiveRoute = rows.some((r) => r.savedName !== null && r.enabled);
 
   return (
     <main className="cf-settings-page">
@@ -172,161 +422,210 @@ export function SettingsView({
           </div>
         )}
 
-        <section className="cf-card">
+        {info && (
+          <section
+            id="settings-basic"
+            className={`cf-card cf-settings-block ${highlightedSection === "settings-basic" ? "is-targeted" : ""}`}
+          >
+            <div className="cf-card__head">
+              <h2>Basic Info</h2>
+            </div>
+
+            <div className="cf-kv-flat">
+              <div className="cf-kv-flat__row">
+                <span className="cf-kv-flat__label">Server version</span>
+                <span className="cf-kv-flat__value cf-mono">
+                  v{info.server.version}
+                  {info.server.build_hash && (
+                    <span className="cf-muted">
+                      {" "}
+                      ({info.server.build_hash}
+                      {info.server.build_time ? ` · ${info.server.build_time}` : ""})
+                    </span>
+                  )}
+                </span>
+              </div>
+              <div className="cf-kv-flat__row">
+                <span className="cf-kv-flat__label">Listen address</span>
+                <span className="cf-kv-flat__value cf-mono">{info.listen}</span>
+              </div>
+              <div className="cf-kv-flat__row">
+                <span className="cf-kv-flat__label">Startup arguments</span>
+                <span className="cf-kv-flat__value cf-copy-cell">
+                  <span className="cf-mono cf-wrap">{info.startup_args.join(" ")}</span>
+                  <button
+                    type="button"
+                    className="cf-btn cf-btn--ghost cf-btn--xs"
+                    onClick={() =>
+                      copyText(info.startup_args.join(" "), "Startup arguments copied")
+                    }
+                  >
+                    Copy
+                  </button>
+                </span>
+              </div>
+            </div>
+          </section>
+        )}
+
+        <section
+          id="settings-routes"
+          className={`cf-card cf-rp-card cf-settings-block ${hasActiveRoute ? "is-active" : ""} ${highlightedSection === "settings-routes" ? "is-targeted" : ""}`}
+        >
           <div className="cf-card__head">
-            <h2>Reverse Proxy Routes</h2>
-            <p className="cf-muted">
-              Map a local gateway route to a fixed upstream HTTPS/HTTP endpoint, then point your SDK
-              base URL to the local path.
-            </p>
+            <h2>Reverse Proxy</h2>
+            <p className="cf-muted">Requests are forwarded to a preconfigured destination.</p>
           </div>
 
-          <div className="cf-table-wrap">
-            <table className="cf-table">
-              <thead>
-                <tr>
-                  <th style={{ width: "84px" }}>Status</th>
-                  <th>Route</th>
-                  <th>Upstream</th>
-                  <th>Client Base URL</th>
-                  <th className="cf-align-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {routes.map((r) => (
-                  <tr key={r.name} className={r.enabled ? "is-row-enabled" : "is-row-disabled"}>
-                    <td>
-                      <Switch
-                        checked={r.enabled}
-                        disabled={saving}
-                        ariaLabel={`Toggle route ${r.name}`}
-                        onChange={(next) => handleToggleRoute(r, next)}
-                      />
-                    </td>
-                    <td className="cf-strong">{r.name}</td>
-                    <td className="cf-mono cf-wrap">{r.upstream}</td>
-                    <td className="cf-wrap">
-                      <div className="cf-copy-cell">
-                        <code className="cf-code">
-                          {origin}/proxy/{r.name}
-                        </code>
-                        <button
-                          type="button"
-                          className="cf-btn cf-btn--ghost cf-btn--xs"
-                          onClick={() => copyText(`${origin}/proxy/${r.name}`, "Base URL copied")}
-                        >
-                          Copy
-                        </button>
-                      </div>
-                    </td>
-                    <td className="cf-align-right cf-nowrap">
-                      <button
-                        type="button"
-                        className="cf-btn cf-btn--ghost cf-btn--xs"
-                        onClick={() => {
-                          setDraft(r);
-                          setEditing(true);
-                        }}
-                      >
-                        Edit
-                      </button>{" "}
-                      <button
-                        type="button"
-                        className="cf-btn cf-btn--ghost cf-btn--xs cf-btn--danger-text"
-                        onClick={() => {
-                          if (
-                            window.confirm(
-                              `Remove route "${r.name}"? Existing flow history will be preserved.`,
-                            )
-                          ) {
-                            runAction(
-                              () =>
-                                api(`/routes/${encodeURIComponent(r.name)}`, {
-                                  method: "DELETE",
-                                }),
-                              "Route removed",
-                            );
-                          }
-                        }}
-                      >
-                        Remove
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-                {!routes.length && (
-                  <tr>
-                    <td colSpan={5} className="cf-muted cf-table-empty">
-                      No routes configured yet. Add one below to start capturing traffic.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
+          <div className="cf-rp-list">
+            {rows.map((row) => {
+              const dirty = isRowDirty(row);
+              const busy = savingRowId === row.id;
+              const canSave = dirty && row.name.trim() !== "" && row.host.trim() !== "";
+              const isSaved = row.savedName !== null;
+              const baseUrl = `${origin}/proxy/${row.savedName ?? row.name.trim()}`;
 
-          <form className="cf-route-form" onSubmit={handleRouteSubmit}>
-            <div className="cf-route-form__switch">
-              <Switch
-                checked={draft.enabled}
-                label={draft.enabled ? "Enabled" : "Disabled"}
-                onChange={(enabled) => setDraft({ ...draft, enabled })}
-              />
-            </div>
-
-            <label className="cf-field">
-              <span>Route name</span>
-              <input
-                className="cf-input"
-                required
-                disabled={editing}
-                pattern="[a-zA-Z0-9_-]+"
-                placeholder="openai"
-                value={draft.name}
-                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-              />
-            </label>
-
-            <label className="cf-field cf-field--grow">
-              <span>Upstream URL</span>
-              <input
-                className="cf-input"
-                required
-                type="url"
-                placeholder="https://api.openai.com"
-                value={draft.upstream}
-                onChange={(e) => setDraft({ ...draft, upstream: e.target.value })}
-              />
-            </label>
-
-            <div className="cf-route-form__actions">
-              <button type="submit" className="cf-btn cf-btn--primary" disabled={saving}>
-                {editing ? "Save route" : "Add route"}
-              </button>
-              {editing && (
-                <button
-                  type="button"
-                  className="cf-btn cf-btn--ghost"
-                  onClick={() => {
-                    setDraft(emptyRoute);
-                    setEditing(false);
-                  }}
+              return (
+                <div
+                  key={row.id}
+                  className="cf-rp-row"
+                  onBlur={(e) => handleRowBlur(row, e)}
                 >
-                  Cancel
-                </button>
-              )}
-            </div>
-          </form>
+                  <div className="cf-rp-row__controls">
+                    <input
+                      type="checkbox"
+                      className="cf-rp-check"
+                      checked={row.enabled}
+                      disabled={busy}
+                      aria-label={`Enable route ${row.name || "new route"}`}
+                      onChange={(e) => handleToggleRow(row, e.target.checked)}
+                    />
+                    <span className="cf-rp-text">Forward</span>
+                    <select
+                      className="cf-rp-scheme"
+                      aria-label="Upstream protocol"
+                      value={row.scheme}
+                      disabled={busy}
+                      onChange={(e) => handleSchemeChange(row, e.target.value as Scheme)}
+                    >
+                      <option value="https">https</option>
+                      <option value="http">http</option>
+                    </select>
+                    <span className="cf-rp-text">traffic to</span>
+                    <input
+                      ref={(el) => {
+                        hostInputRefs.current[row.id] = el;
+                      }}
+                      className="cf-rp-host"
+                      aria-label="Destination host"
+                      placeholder="api.openai.com"
+                      value={row.host}
+                      disabled={busy}
+                      onChange={(e) => handleHostChange(row, e.target.value)}
+                      onKeyDown={(e) => handleRowKeyDown(row, e.key)}
+                    />
+                    <span className="cf-rp-text">as</span>
+                    <input
+                      className="cf-rp-name"
+                      aria-label="Route name"
+                      placeholder="openai"
+                      value={row.name}
+                      disabled={busy}
+                      onChange={(e) => updateRow(row.id, { name: e.target.value, error: undefined })}
+                      onKeyDown={(e) => handleRowKeyDown(row, e.key)}
+                    />
+                    {canSave && (
+                      <button
+                        type="button"
+                        className="cf-btn cf-btn--primary cf-btn--xs"
+                        disabled={busy}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => void commitRow(row)}
+                      >
+                        Save
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="cf-icon-btn cf-icon-btn--xs cf-icon-btn--danger"
+                      title={isSaved ? `Remove route "${row.savedName}"` : "Remove row"}
+                      aria-label={isSaved ? `Remove route ${row.savedName}` : "Remove row"}
+                      disabled={busy}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => void handleRemoveRow(row)}
+                    >
+                      <svg
+                        width="14"
+                        height="14"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.9"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M3 6h18" />
+                        <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
+                        <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                        <path d="M10 11v6" />
+                        <path d="M14 11v6" />
+                      </svg>
+                    </button>
+                  </div>
 
-          <p className="cf-card__footnote">
-            Example: upstream <code className="cf-code">https://api.openai.com</code> → SDK base URL{" "}
-            <code className="cf-code">{origin}/proxy/openai/v1</code>. Routes operate independently
-            of UI login; restrict network exposure appropriately.
-          </p>
+                  {row.error ? (
+                    <div className="cf-rp-row__status is-error">{row.error}</div>
+                  ) : isSaved && row.enabled ? (
+                    <div className="cf-rp-row__status is-active">
+                      Reverse proxy to {row.savedUpstream} listening at{" "}
+                      <button
+                        type="button"
+                        className="cf-rp-url"
+                        title="Click to copy client base URL"
+                        onClick={() => copyText(baseUrl, "Base URL copied")}
+                      >
+                        {baseUrl}
+                      </button>
+                      .
+                    </div>
+                  ) : isSaved ? (
+                    <div className="cf-rp-row__status is-disabled">
+                      Reverse proxy to {row.savedUpstream} is disabled ({baseUrl}).
+                    </div>
+                  ) : (
+                    <div className="cf-rp-row__status is-disabled">
+                      Enter destination host and route name, then press Enter to save.
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <button type="button" className="cf-rp-add" onClick={handleAddRow}>
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <rect x="1.5" y="1.5" width="13" height="13" rx="2.5" />
+              <path d="M8 4.75v6.5M4.75 8h6.5" />
+            </svg>
+            <span>Add additional route</span>
+          </button>
         </section>
 
         {settings && (
-          <section className="cf-card">
+          <section
+            id="settings-capture"
+            className={`cf-card cf-settings-block ${highlightedSection === "settings-capture" ? "is-targeted" : ""}`}
+          >
             <div className="cf-card__head">
               <h2>Capture, Polling &amp; Access Policy</h2>
               <p className="cf-muted">
@@ -446,7 +745,10 @@ export function SettingsView({
         )}
 
         {/* Display Preferences */}
-        <section className="cf-card">
+        <section
+          id="settings-display"
+          className={`cf-card cf-settings-block ${highlightedSection === "settings-display" ? "is-targeted" : ""}`}
+        >
           <div className="cf-card__head">
             <h2>Display</h2>
           </div>
@@ -466,7 +768,10 @@ export function SettingsView({
         </section>
 
         {/* Session & Logout (flat label-value rows) */}
-        <section className="cf-card">
+        <section
+          id="settings-session"
+          className={`cf-card cf-settings-block ${highlightedSection === "settings-session" ? "is-targeted" : ""}`}
+        >
           <div className="cf-card__head cf-card__head--row">
             <h2>Session</h2>
             {authEnabled && (
@@ -523,7 +828,10 @@ export function SettingsView({
 
         {/* Read-only Database Info at the bottom (flat label-value rows) */}
         {info && (
-          <section className="cf-card">
+          <section
+            id="settings-database"
+            className={`cf-card cf-settings-block ${highlightedSection === "settings-database" ? "is-targeted" : ""}`}
+          >
             <div className="cf-card__head">
               <h2>Database</h2>
             </div>

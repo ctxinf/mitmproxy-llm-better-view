@@ -82,10 +82,31 @@ fn default_db_path() -> PathBuf {
     }
     PathBuf::from("llm-view.sqlite")
 }
+fn sanitized_startup_args() -> Vec<String> {
+    let mut out = Vec::new();
+    let mut redact_next = false;
+    for arg in std::env::args() {
+        if redact_next {
+            out.push("***".to_string());
+            redact_next = false;
+        } else if arg == "--admin-password" {
+            out.push(arg);
+            redact_next = true;
+        } else if arg.starts_with("--admin-password=") {
+            out.push("--admin-password=***".to_string());
+        } else {
+            out.push(arg);
+        }
+    }
+    out
+}
+
 #[derive(Clone)]
 struct App {
     db: Db,
     db_path: PathBuf,
+    listen: String,
+    startup_args: Vec<String>,
     client: reqwest::Client,
     salt: Vec<u8>,
     secure_cookie: bool,
@@ -157,9 +178,14 @@ async fn main() -> Result<()> {
         }
     }
     let client = client.build()?;
+    let addr = SocketAddr::new(args.listen, args.port);
+    let scheme = if secure_cookie { "https" } else { "http" };
+    let listen = format!("{scheme}://{addr}");
     let app = App {
         db,
         db_path: db_path.clone(),
+        listen: listen.clone(),
+        startup_args: sanitized_startup_args(),
         client,
         salt,
         secure_cookie,
@@ -191,13 +217,11 @@ async fn main() -> Result<()> {
         .route("/", get(index))
         .route("/{*path}", get(asset))
         .with_state(app);
-    let addr = SocketAddr::new(args.listen, args.port);
-    let scheme = if secure_cookie { "https" } else { "http" };
-    println!("LLM Better View listening on {scheme}://{addr}");
+    println!("LLM Better View listening on {listen}");
     println!("Database: {}", db_path.display());
     if needs_web_setup {
         println!(
-            "First-run setup: open {scheme}://{addr} in your browser to set the admin password."
+            "First-run setup: open {listen} in your browser to set the admin password."
         );
     }
     if let (Some(cert), Some(key)) = (args.tls_cert, args.tls_key) {
@@ -317,6 +341,13 @@ async fn system_info(State(a): State<App>, h: HeaderMap) -> ApiResult<Json<serde
         None
     };
     Ok(Json(json!({
+        "server": {
+            "version": env!("CARGO_PKG_VERSION"),
+            "build_hash": env!("LLMV_BUILD_HASH"),
+            "build_time": env!("LLMV_BUILD_TIME"),
+        },
+        "listen": a.listen,
+        "startup_args": a.startup_args,
         "db_path": a.db_path.to_string_lossy(),
         "db_bytes": db_bytes,
         "wal_bytes": wal_bytes,

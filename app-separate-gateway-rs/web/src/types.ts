@@ -110,6 +110,9 @@ export interface SessionTiming {
   refreshed_at: number;
 }
 export interface SystemInfo {
+  server: BuildInfo;
+  listen: string;
+  startup_args: string[];
   db_path: string;
   db_bytes: number;
   wal_bytes: number;
