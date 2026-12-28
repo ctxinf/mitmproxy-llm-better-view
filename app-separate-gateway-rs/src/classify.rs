@@ -209,12 +209,15 @@ pub fn safe_headers(headers: &HeaderMap) -> String {
     let fields: Vec<_> = headers
         .iter()
         .map(|(k, v)| {
-            let value = if sensitive(k.as_str()) || k.as_str().contains("session") {
+            let key = k.as_str();
+            let value = if sensitive(key)
+                || (key.contains("session") && !key.eq_ignore_ascii_case("x-session-id"))
+            {
                 "[redacted]".to_owned()
             } else {
                 v.to_str().unwrap_or("[binary]").to_owned()
             };
-            (k.as_str(), value)
+            (key, value)
         })
         .collect();
     serde_json::to_string(&fields).unwrap_or_else(|_| "[]".into())
@@ -432,6 +435,7 @@ mod tests {
         assert_eq!(parse_client_from_ua("pi/1.5.0 (linux; node/v24.13.0; x64)"), "pi");
         assert_eq!(parse_client_from_ua("OpenAI/JS 4.82.0"), "OpenAI");
         assert!(!safe_headers(&h).contains("secret-token"));
+        assert!(safe_headers(&h).contains("thread-a"));
         assert!(!safe_path(&url).contains("secret"));
         h.insert("authorization", "Bearer other".parse().unwrap());
         assert_ne!(a.session, classify(&url, &h, b"{}", b"test-salt").session);
