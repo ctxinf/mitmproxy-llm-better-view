@@ -17,7 +17,7 @@
 > [README](./app-separate-gateway-rs/README.md)
 >
 > ```bash
-> curl -fsSL https://github.com/ctxinf/mitmproxy-llm-better-view/releases/download/rust-service-v0.2.0/install.sh | bash
+> curl -fsSL https://github.com/ctxinf/mitmproxy-llm-better-view/releases/download/rust-service-v0.2.1/install.sh | bash
 > ```
 >
 > ![Standalone gateway inspecting example LLM traffic](./docs/gateway-preview.png)

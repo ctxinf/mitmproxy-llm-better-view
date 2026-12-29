@@ -7,12 +7,12 @@
 **直接安装**（GNU/Linux x86_64 / ARM64、macOS Apple Silicon；无需 Rust 或 Node.js）：
 
 ```bash
-curl -fsSL https://github.com/ctxinf/mitmproxy-llm-better-view/releases/download/rust-service-v0.2.0/install.sh | bash
+curl -fsSL https://github.com/ctxinf/mitmproxy-llm-better-view/releases/download/rust-service-v0.2.1/install.sh | bash
 ```
 
 安装脚本下载与该标签对应的归档，校验 SHA-256，默认安装到 `~/.local/bin`，不需要 sudo，也不会自动启动服务。运行 `~/.local/bin/llm-better-view` 启动（若已加入 PATH，直接运行 `llm-better-view`）。Linux 归档在 Ubuntu 24.04 上构建，面向 glibc 环境。
 
-Windows x86_64 请从 [Gateway v0.2.0 Release](https://github.com/ctxinf/mitmproxy-llm-better-view/releases/tag/rust-service-v0.2.0) 下载 ZIP，解压后运行 `llm-better-view.exe`。
+Windows x86_64 请从 [Gateway v0.2.1 Release](https://github.com/ctxinf/mitmproxy-llm-better-view/releases/tag/rust-service-v0.2.1) 下载 ZIP，解压后运行 `llm-better-view.exe`。
 
 **从源码构建**（从本仓库根目录执行）：
 
@@ -81,7 +81,7 @@ API Authorization、Cookie、常见 key/secret/token header 和已知 query key 
 
 ```sh
 docker run --rm -p 127.0.0.1:9090:9090 -v llmv-data:/data \
-  ghcr.io/ctxinf/mitmproxy-llm-better-view-service:0.2.0
+  ghcr.io/ctxinf/mitmproxy-llm-better-view-service:0.2.1
 ```
 
 首次运行后访问 <http://127.0.0.1:9090> 设置密码；无人值守部署可在首次启动时通过环境变量传入 `LLMV_ADMIN_PASSWORD`。命名卷 `llmv-data` 保存配置和流量；若改用宿主机目录，须允许容器 UID 10001 写入。
