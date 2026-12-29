@@ -1240,7 +1240,7 @@ select:focus-visible {
    ========================================================================== */
 
 .cf-workspace {
-  height: calc(100vh - 36px - 22px);
+  height: calc(100vh - 36px);
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -3100,9 +3100,19 @@ select:focus-visible {
 }
 
 .cf-rp-list {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.cf-rp-list.is-insert-end::after {
+  content: "";
+  display: block;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--cf-accent);
+  margin-top: -6px;
 }
 
 .cf-rp-prefix {
@@ -3131,9 +3141,54 @@ select:focus-visible {
 }
 
 .cf-rp-row {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 5px;
+  transition: opacity 0.12s ease;
+}
+
+.cf-rp-row.is-dragging {
+  opacity: 0.4;
+}
+
+.cf-rp-row.is-insert-before::before {
+  content: "";
+  position: absolute;
+  top: -8px;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--cf-accent);
+}
+
+.cf-rp-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 22px;
+  color: var(--cf-text-muted);
+  cursor: grab;
+  flex-shrink: 0;
+  user-select: none;
+  border-radius: var(--cf-radius-sm);
+}
+
+.cf-rp-drag-handle:hover {
+  color: var(--cf-text);
+  background: var(--cf-surface-hover);
+}
+
+.cf-rp-drag-handle:active {
+  cursor: grabbing;
+}
+
+.cf-rp-drag-handle.is-disabled {
+  opacity: 0.3;
+  cursor: default;
+  pointer-events: none;
 }
 
 .cf-rp-row__controls {

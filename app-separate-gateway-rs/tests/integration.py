@@ -704,6 +704,50 @@ def test_batch_delete_and_cleanup():
             upstream.server_close()
     print("PASS batch-delete and time-range cleanup APIs (auth, CSRF, validation, pending preservation)")
 
+def test_route_ordering():
+    with tempfile.TemporaryDirectory(prefix="llmv-route-order-") as tmp:
+        db = Path(tmp) / "flows.sqlite"
+        port = free_port()
+        with server(tmp, db, port, password=PASSWORD):
+            assert request(port, "/_admin/routes/reorder", "PUT", {"names": ["z", "a"]})[0] == 401
+            status, headers, _ = request(port, "/_admin/login", "POST", {"password": PASSWORD})
+            assert status == 200
+            cookie = headers["set-cookie"].split(";", 1)[0]
+
+            # Create routes in non-alphabetical order: zeta, alpha, mid
+            for name in ("zeta", "alpha", "mid"):
+                r = {"name": name, "upstream": f"https://{name}.example.test", "enabled": True}
+                assert request(port, "/_admin/routes", "PUT", r, cookie)[0] == 204
+            names = [r["name"] for r in data(port, "/_admin/routes", cookie=cookie)]
+            assert names == ["zeta", "alpha", "mid"], names
+
+            # Updating an existing route keeps its order
+            assert request(port, "/_admin/routes", "PUT", {"name": "zeta", "upstream": "https://zeta2.example.test", "enabled": False}, cookie)[0] == 204
+            names = [r["name"] for r in data(port, "/_admin/routes", cookie=cookie)]
+            assert names == ["zeta", "alpha", "mid"], names
+
+            # CSRF check on reorder
+            assert request(port, "/_admin/routes/reorder", "PUT", {"names": ["mid", "zeta", "alpha"]}, cookie, {"Origin": "https://evil.test"})[0] == 403
+
+            # Reorder to mid, zeta, alpha
+            assert request(port, "/_admin/routes/reorder", "PUT", {"names": ["mid", "zeta", "alpha"]}, cookie)[0] == 204
+            names = [r["name"] for r in data(port, "/_admin/routes", cookie=cookie)]
+            assert names == ["mid", "zeta", "alpha"], names
+
+            # Adding a new route appends to the end
+            assert request(port, "/_admin/routes", "PUT", {"name": "beta", "upstream": "https://beta.example.test", "enabled": True}, cookie)[0] == 204
+            names = [r["name"] for r in data(port, "/_admin/routes", cookie=cookie)]
+            assert names == ["mid", "zeta", "alpha", "beta"], names
+
+        # Order persists across restart
+        with server(tmp, db, port):
+            status, headers, _ = request(port, "/_admin/login", "POST", {"password": PASSWORD})
+            assert status == 200
+            cookie = headers["set-cookie"].split(";", 1)[0]
+            names = [r["name"] for r in data(port, "/_admin/routes", cookie=cookie)]
+            assert names == ["mid", "zeta", "alpha", "beta"], names
+    print("PASS route creation ordering, reorder API, CSRF, and restart persistence")
+
 if __name__ == "__main__":
     main()
     test_default_database()
@@ -713,5 +757,6 @@ if __name__ == "__main__":
     test_proxy_prefix_and_spa()
     test_service_base_path()
     test_batch_delete_and_cleanup()
+    test_route_ordering()
     from relay_compat import run as verify_relays
     verify_relays(server, free_port, request, data)

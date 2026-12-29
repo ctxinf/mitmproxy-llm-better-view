@@ -202,7 +202,7 @@ impl Db {
         c.busy_timeout(std::time::Duration::from_secs(5))?;
         c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;
             CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY,v TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS routes(name TEXT PRIMARY KEY,upstream TEXT NOT NULL,enabled INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS routes(name TEXT PRIMARY KEY,upstream TEXT NOT NULL,enabled INTEGER NOT NULL,sort_order INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS host_icons(host TEXT PRIMARY KEY, icon TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,expires INTEGER NOT NULL,created INTEGER NOT NULL DEFAULT 0,refreshed INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS flows(
@@ -292,6 +292,17 @@ impl Db {
         if !sess_cols.iter().any(|col| col == "refreshed") {
             c.execute("ALTER TABLE sessions ADD COLUMN refreshed INTEGER NOT NULL DEFAULT 0", [])?;
         }
+        let mut rstmt = c.prepare("PRAGMA table_info(routes)")?;
+        let route_cols: Vec<String> = rstmt
+            .query_map([], |r| r.get::<_, String>(1))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(rstmt);
+        if !route_cols.iter().any(|col| col == "sort_order") {
+            let tx = c.transaction()?;
+            tx.execute("ALTER TABLE routes ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0", [])?;
+            tx.execute("UPDATE routes SET sort_order = rowid", [])?;
+            tx.commit()?;
+        }
         Ok(Self {
             inner: Arc::new(Mutex::new(c)),
         })
@@ -368,7 +379,7 @@ impl Db {
 
     pub async fn routes(&self) -> Result<Vec<Route>> {
         self.call(|c| {
-            let mut s = c.prepare("SELECT name,upstream,enabled FROM routes ORDER BY name")?;
+            let mut s = c.prepare("SELECT name,upstream,enabled FROM routes ORDER BY sort_order ASC, rowid ASC")?;
             Ok(s.query_map([], |r| {
                 Ok(Route {
                     name: r.get(0)?,
@@ -399,7 +410,41 @@ impl Db {
     }
     pub async fn save_route(&self, r: Route) -> Result<()> {
         r.validate()?;
-        self.call(move|c|{c.execute("INSERT INTO routes VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET upstream=excluded.upstream,enabled=excluded.enabled",params![r.name,r.upstream,r.enabled])?;Ok(())}).await
+        self.call(move |c| {
+            c.execute(
+                "INSERT INTO routes(name,upstream,enabled,sort_order) VALUES(?,?,?,COALESCE((SELECT MAX(sort_order) FROM routes),0)+1) ON CONFLICT(name) DO UPDATE SET upstream=excluded.upstream,enabled=excluded.enabled",
+                params![r.name, r.upstream, r.enabled],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+    pub async fn reorder_routes(&self, names: Vec<String>) -> Result<()> {
+        self.call(move |c| {
+            let tx = c.transaction()?;
+            let mut existing: Vec<String> = {
+                let mut s =
+                    tx.prepare("SELECT name FROM routes ORDER BY sort_order ASC, rowid ASC")?;
+                s.query_map([], |r| r.get(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            let mut ordered = Vec::with_capacity(existing.len());
+            for name in names {
+                if let Some(pos) = existing.iter().position(|x| x == &name) {
+                    ordered.push(existing.remove(pos));
+                }
+            }
+            ordered.extend(existing);
+            {
+                let mut upd = tx.prepare("UPDATE routes SET sort_order=? WHERE name=?")?;
+                for (idx, name) in ordered.iter().enumerate() {
+                    upd.execute(params![(idx + 1) as i64, name])?;
+                }
+            }
+            tx.commit()?;
+            Ok(())
+        })
+        .await
     }
     pub async fn delete_route(&self, n: String) -> Result<()> {
         self.call(move |c| {

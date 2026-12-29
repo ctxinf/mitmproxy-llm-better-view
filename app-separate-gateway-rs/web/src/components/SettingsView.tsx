@@ -17,6 +17,7 @@ import {
   presetToInputRange,
   type CleanupPreset,
 } from "../cleanupRange";
+import { moveItemById } from "../routeOrder";
 
 type Scheme = "https" | "http";
 
@@ -195,6 +196,30 @@ function SettingFieldLabel({
   );
 }
 
+function RouteDragHandleIcon() {
+  return (
+    <svg width="10" height="12" viewBox="0 0 10 12" fill="currentColor" aria-hidden="true">
+      <circle cx="3" cy="2.5" r="1" />
+      <circle cx="7" cy="2.5" r="1" />
+      <circle cx="3" cy="6" r="1" />
+      <circle cx="7" cy="6" r="1" />
+      <circle cx="3" cy="9.5" r="1" />
+      <circle cx="7" cy="9.5" r="1" />
+    </svg>
+  );
+}
+
+function routeDropBefore(listEl: HTMLElement, y: number, draggedId: string): string | null {
+  const rowEls = listEl.querySelectorAll<HTMLElement>("[data-route-row-id]");
+  for (const el of rowEls) {
+    const id = el.dataset.routeRowId;
+    if (!id || id === draggedId) continue;
+    const rect = el.getBoundingClientRect();
+    if (y < rect.top + rect.height / 2) return id;
+  }
+  return null;
+}
+
 function GitHubIcon() {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -248,6 +273,10 @@ export function SettingsView({
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [savingRowId, setSavingRowId] = useState<string | null>(null);
+  const [dragArmedRowId, setDragArmedRowId] = useState<string | null>(null);
+  const [draggedRowId, setDraggedRowId] = useState<string | null>(null);
+  const [dropBeforeRowId, setDropBeforeRowId] = useState<string | null | undefined>(undefined);
+  const draggedRowRef = useRef<string | null>(null);
   const [cleanupPreset, setCleanupPreset] = useState<CleanupPreset>("older_7d");
   const [cleanupRange, setCleanupRange] = useState(() => presetToInputRange("older_7d"));
   const [cleanupCount, setCleanupCount] = useState<number | null>(null);
@@ -426,6 +455,15 @@ export function SettingsView({
       await api("/routes", { method: "PUT", body: JSON.stringify(payload) });
       if (renamedFrom) {
         await api(`/routes/${encodeURIComponent(renamedFrom)}`, { method: "DELETE" });
+        const orderedNames = rows
+          .map((item) => (item.id === row.id ? name : item.savedName))
+          .filter((n): n is string => Boolean(n));
+        if (orderedNames.length > 1) {
+          await api("/routes/reorder", {
+            method: "PUT",
+            body: JSON.stringify({ names: orderedNames }),
+          });
+        }
       }
       const { scheme, host } = splitUpstream(upstream);
       updateRow(row.id, {
@@ -494,6 +532,43 @@ export function SettingsView({
         enabled: row.savedEnabled,
         error: undefined,
       });
+    }
+  }
+
+  function clearRouteDrag() {
+    draggedRowRef.current = null;
+    setDragArmedRowId(null);
+    setDraggedRowId(null);
+    setDropBeforeRowId(undefined);
+  }
+
+  async function handleDropRoute(beforeId: string | null) {
+    const draggedId = draggedRowRef.current;
+    clearRouteDrag();
+    if (!draggedId || beforeId === draggedId) return;
+
+    const previousRows = rows;
+    const nextRows = moveItemById(previousRows, draggedId, beforeId);
+    const sameOrder = nextRows.every((r, idx) => r.id === previousRows[idx]?.id);
+    if (sameOrder) return;
+
+    setRows(nextRows);
+    const savedNames = nextRows
+      .map((r) => r.savedName)
+      .filter((n): n is string => Boolean(n));
+    if (savedNames.length < 2) return;
+
+    setError("");
+    try {
+      await api("/routes/reorder", {
+        method: "PUT",
+        body: JSON.stringify({ names: savedNames }),
+      });
+      onSaved();
+      notify("Route order saved");
+    } catch (err) {
+      setRows(previousRows);
+      setError(err instanceof Error ? err.message : String(err));
     }
   }
 
@@ -715,21 +790,79 @@ export function SettingsView({
             </form>
           )}
 
-          <div className="cf-rp-list">
+          <div
+            className={`cf-rp-list ${dropBeforeRowId === null ? "is-insert-end" : ""}`}
+            onDragOver={(e) => {
+              const draggedId = draggedRowRef.current;
+              if (!draggedId) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "move";
+              const beforeId = routeDropBefore(e.currentTarget, e.clientY, draggedId);
+              setDropBeforeRowId((prev) => (prev === beforeId ? prev : beforeId));
+            }}
+            onDragLeave={(e) => {
+              const listEl = e.currentTarget;
+              if (e.relatedTarget instanceof Node && listEl.contains(e.relatedTarget)) return;
+              const bounds = listEl.getBoundingClientRect();
+              if (
+                e.clientX >= bounds.left &&
+                e.clientX <= bounds.right &&
+                e.clientY >= bounds.top &&
+                e.clientY <= bounds.bottom
+              ) {
+                return;
+              }
+              setDropBeforeRowId(undefined);
+            }}
+            onDrop={(e) => {
+              const draggedId = draggedRowRef.current;
+              if (!draggedId) return;
+              e.preventDefault();
+              const beforeId = routeDropBefore(e.currentTarget, e.clientY, draggedId);
+              void handleDropRoute(beforeId);
+            }}
+          >
             {rows.map((row) => {
               const dirty = isRowDirty(row);
               const busy = savingRowId === row.id;
               const canSave = dirty && row.name.trim() !== "" && row.host.trim() !== "";
               const isSaved = row.savedName !== null;
               const baseUrl = `${origin}${proxyPrefix}/${row.savedName ?? row.name.trim()}`;
+              const canDrag = rows.length > 1 && !busy;
 
               return (
                 <div
                   key={row.id}
-                  className="cf-rp-row"
+                  data-route-row-id={row.id}
+                  draggable={canDrag && dragArmedRowId === row.id}
+                  className={`cf-rp-row ${draggedRowId === row.id ? "is-dragging" : ""} ${
+                    dropBeforeRowId === row.id ? "is-insert-before" : ""
+                  }`}
+                  onDragStart={(e) => {
+                    if (!canDrag) {
+                      e.preventDefault();
+                      return;
+                    }
+                    draggedRowRef.current = row.id;
+                    setDraggedRowId(row.id);
+                    e.dataTransfer.effectAllowed = "move";
+                    e.dataTransfer.setData("text/plain", row.id);
+                  }}
+                  onDragEnd={clearRouteDrag}
                   onBlur={(e) => handleRowBlur(row, e)}
                 >
                   <div className="cf-rp-row__controls">
+                    <span
+                      className={`cf-rp-drag-handle ${canDrag ? "" : "is-disabled"}`}
+                      title={canDrag ? "Drag to reorder route" : undefined}
+                      aria-hidden="true"
+                      onMouseDown={() => {
+                        if (canDrag) setDragArmedRowId(row.id);
+                      }}
+                      onMouseUp={() => setDragArmedRowId(null)}
+                    >
+                      <RouteDragHandleIcon />
+                    </span>
                     <input
                       type="checkbox"
                       className="cf-rp-check"

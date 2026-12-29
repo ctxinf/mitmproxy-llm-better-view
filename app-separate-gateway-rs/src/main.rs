@@ -274,6 +274,7 @@ async fn main() -> Result<()> {
         .route("/facets", get(facets))
         .route("/settings", get(settings).put(save_settings))
         .route("/routes", get(routes).put(save_route))
+        .route("/routes/reorder", axum::routing::put(reorder_routes))
         .route("/routes/{name}", delete(delete_route))
         .route("/host-icons", get(get_host_icons))
         .route("/host-icons/{host}", axum::routing::put(put_host_icon).delete(delete_host_icon))
@@ -508,6 +509,20 @@ async fn delete_route(
     require(&a, &h).await?;
     check_mutation(&h)?;
     a.db.delete_route(name).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+#[derive(Deserialize)]
+struct ReorderRoutesRequest {
+    names: Vec<String>,
+}
+async fn reorder_routes(
+    State(a): State<App>,
+    h: HeaderMap,
+    Json(req): Json<ReorderRoutesRequest>,
+) -> ApiResult<StatusCode> {
+    require(&a, &h).await?;
+    check_mutation(&h)?;
+    a.db.reorder_routes(req.names).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 async fn get_host_icons(

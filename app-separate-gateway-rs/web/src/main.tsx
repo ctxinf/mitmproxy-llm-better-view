@@ -24,7 +24,6 @@ import { LoginView } from "./components/LoginView";
 import { SettingsView } from "./components/SettingsView";
 import { ToastContainer } from "./components/ToastContainer";
 import { TopToolbar } from "./components/TopToolbar";
-import { VersionBadge } from "./components/VersionBadge";
 
 import { flowHref, readLocation } from "./navigation";
 import { EMPTY_HOST_ICONS, type HostIcons } from "./hostIcons";
@@ -381,7 +380,6 @@ function App() {
     return (
       <div className="cf-app">
         <LoginView needsSetup={session.needs_setup} onAuthenticated={refreshSession} />
-        <VersionBadge server={session.server} />
         <ToastContainer />
       </div>
     );
@@ -564,7 +562,6 @@ function App() {
         />
       )}
 
-      <VersionBadge server={session.server} />
       <ToastContainer />
     </div>
   );
