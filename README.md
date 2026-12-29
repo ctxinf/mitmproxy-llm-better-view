@@ -12,34 +12,34 @@
 
 > [!TIP]
 > **LLM Better View is also available as a standalone gateway.** No mitmproxy or userscript required.
-
-<details>
-<summary>Standalone gateway: install and preview</summary>
-
-Point your client's API base URL at a local HTTP(S) reverse proxy. One Rust binary serves the traffic viewer and stores captures in SQLite so you can inspect requests after a restart.
-
-Install on GNU/Linux (x86_64 or ARM64) or macOS (Apple Silicon):
-
-```bash
-curl -fsSL https://github.com/ctxinf/mitmproxy-llm-better-view/releases/download/rust-service-v0.2.0/install.sh | bash
-```
-
-Start `~/.local/bin/llm-better-view`, then open <http://127.0.0.1:9090>. See the [gateway guide](./app-separate-gateway-rs/README.md) for routes, Docker, and Windows downloads.
-
-![Standalone gateway inspecting example LLM traffic](./docs/gateway-preview.png)
-
-</details>
-
-<details>
-  <summary>Screenshots</summary>
-  
-  *1:*
-  ![1](./docs/screenshot1.png)
-  *2:*
-  ![2](./docs/screenshot2.png)
-  *3:*
-  ![3](./docs/screenshot3.png)
-</details>
+>
+> <details>
+> <summary>Standalone gateway: install and preview</summary>
+>
+> Point your client's API base URL at a local HTTP(S) reverse proxy. One Rust binary serves the traffic viewer and stores captures in SQLite so you can inspect requests after a restart.
+>
+> Install on GNU/Linux (x86_64 or ARM64) or macOS (Apple Silicon):
+>
+> ```bash
+> curl -fsSL https://github.com/ctxinf/mitmproxy-llm-better-view/releases/download/rust-service-v0.2.0/install.sh | bash
+> ```
+>
+> Start `~/.local/bin/llm-better-view`, then open <http://127.0.0.1:9090>. See the [gateway guide](./app-separate-gateway-rs/README.md) for routes, Docker, and Windows downloads.
+>
+> ![Standalone gateway inspecting example LLM traffic](./docs/gateway-preview.png)
+>
+> </details>
+>
+> <details>
+>   <summary>Screenshots</summary>
+>
+>   *1:*
+>   ![1](./docs/screenshot1.png)
+>   *2:*
+>   ![2](./docs/screenshot2.png)
+>   *3:*
+>   ![3](./docs/screenshot3.png)
+> </details>
 
 ## Why Do You Need This?
 
