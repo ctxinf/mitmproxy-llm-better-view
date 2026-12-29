@@ -8,17 +8,20 @@ export function ScrollJumpButtons({
   scrollRef: RefObject<HTMLDivElement | null>;
   watchKey: string;
 }) {
+  const [hasScroll, setHasScroll] = useState(false);
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) {
+      setHasScroll(false);
       setVisible(false);
       return;
     }
 
     const update = () => {
       const state = computeScrollJumpState(el.scrollTop, el.scrollHeight, el.clientHeight);
+      setHasScroll(state.hasScroll);
       setVisible(state.showButtons);
     };
 
@@ -40,6 +43,8 @@ export function ScrollJumpButtons({
       mo.disconnect();
     };
   }, [scrollRef, watchKey]);
+
+  if (!hasScroll) return null;
 
   const scrollToTop = () => {
     scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });

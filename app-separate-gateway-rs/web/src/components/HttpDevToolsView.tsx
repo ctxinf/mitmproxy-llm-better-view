@@ -357,7 +357,7 @@ export function HttpDevToolsView({
   onSubTabChange: (tab: HttpSubTab) => void;
 }) {
   const mapping = buildRouteMapping(flow, routeMap, proxyPrefix);
-  const bodyRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
 
   const durationMs =
     flow.finished !== null ? Math.max(0, flow.finished - flow.started) : null;
@@ -402,8 +402,8 @@ export function HttpDevToolsView({
         ))}
       </div>
 
-      <div className="dt-stage">
-        <div className="dt-body" ref={bodyRef}>
+      <div className="dt-stage" ref={stageRef}>
+        <div className="dt-body">
         {subTab === "headers" && (
           <div className="dt-headers">
             <DevToolsSection title="General" defaultOpen>
@@ -584,7 +584,12 @@ export function HttpDevToolsView({
           </div>
         )}
         </div>
-        <ScrollJumpButtons scrollRef={bodyRef} watchKey={`${flow.id}:http:${subTab}`} />
+        <div className="cf-inspector-gutter">
+          <div className="cf-inspector-gutter__mid" />
+          <div className="cf-inspector-gutter__bottom">
+            <ScrollJumpButtons scrollRef={stageRef} watchKey={`${flow.id}:http:${subTab}`} />
+          </div>
+        </div>
       </div>
     </div>
   );

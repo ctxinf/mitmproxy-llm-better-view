@@ -238,6 +238,7 @@ export function FlowInspector({
   onDelete: (id: string) => void;
 }) {
 
+  const stageRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const [overrideStandard, setOverrideStandard] = useState<Standard | "">("");
   const [protocolModalOpen, setProtocolModalOpen] = useState(false);
@@ -504,7 +505,7 @@ export function FlowInspector({
             sseEventCount={sseEventCount}
           />
         ) : (
-          <div className="cf-visual-stage">
+          <div className="cf-visual-stage" ref={stageRef}>
             <div className="cf-visual-content" ref={contentRef}>
               <LlmVisualizer
               standard={effectiveStandard}
@@ -516,10 +517,23 @@ export function FlowInspector({
               onSelectStandard={(next) => setOverrideStandard(next)}
               />
             </div>
-            {showFloatNav && (
-              <FloatingMessageNav contentRef={contentRef} watchKey={`${flow.id}:${activeTab}:${effectiveStandard}`} />
-            )}
-            <ScrollJumpButtons scrollRef={contentRef} watchKey={`${flow.id}:${activeTab}:${effectiveStandard}`} />
+            <div className="cf-inspector-gutter">
+              <div className="cf-inspector-gutter__mid">
+                {showFloatNav && (
+                  <FloatingMessageNav
+                    contentRef={contentRef}
+                    scrollRef={stageRef}
+                    watchKey={`${flow.id}:${activeTab}:${effectiveStandard}`}
+                  />
+                )}
+              </div>
+              <div className="cf-inspector-gutter__bottom">
+                <ScrollJumpButtons
+                  scrollRef={stageRef}
+                  watchKey={`${flow.id}:${activeTab}:${effectiveStandard}`}
+                />
+              </div>
+            </div>
           </div>
         )}
       </div>

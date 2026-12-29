@@ -2295,7 +2295,10 @@ select:focus-visible {
   flex-direction: column;
 }
 
-/* Full width — NO max-width restriction! */
+/* Full width — NO max-width restriction!
+   Scroll happens on the stage so the scrollbar hugs the page edge,
+   while the sticky right gutter (message nav + top/bottom jump buttons)
+   stays inside the right margin to the left of the scrollbar. */
 .cf-visual-stage {
   position: relative;
   flex: 1;
@@ -2304,24 +2307,50 @@ select:focus-visible {
   max-width: none;
   margin: 0;
   display: flex;
-  align-items: stretch;
+  align-items: flex-start;
   gap: 2px;
-  overflow: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 .cf-visual-content {
   flex: 1 1 0;
   min-width: 0;
+  padding: 6px 4px 20px 8px;
+}
+
+.cf-inspector-gutter {
+  position: sticky;
+  top: 0;
+  flex: 0 0 auto;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 6px 3px 10px 1px;
+}
+
+.cf-inspector-gutter:not(:has(button)) {
+  display: none;
+}
+
+.cf-inspector-gutter__mid {
+  flex: 1 1 0;
   min-height: 0;
-  overflow-y: auto;
-  padding: 6px 8px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cf-inspector-gutter__bottom {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 6px;
 }
 
 .cf-scroll-jump {
-  position: absolute;
-  right: 4px;
-  bottom: 10px;
-  z-index: 12;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2452,15 +2481,14 @@ select:focus-visible {
   flex: 1;
   min-height: 0;
   display: flex;
-  align-items: stretch;
-  overflow: hidden;
+  align-items: flex-start;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 .dt-body {
   flex: 1 1 0;
   min-width: 0;
-  min-height: 0;
-  overflow-y: auto;
   padding-bottom: 28px;
 }
 
@@ -4356,17 +4384,15 @@ select:focus-visible {
 
 /* Message navigator in its own right gutter: never intersects the content tools. */
 .cf-float-nav {
-  align-self: center;
   flex: 0 0 auto;
   min-width: 0;
   font: 11px var(--cf-font-mono);
-  max-height: min(360px, calc(100% - 88px));
-  margin-bottom: 36px;
+  max-height: min(360px, 100%);
   display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: 1px;
-  padding: 2px 4px 2px 0;
+  padding: 2px 0;
   background: transparent;
   border: none;
   box-shadow: none;
@@ -4711,21 +4737,17 @@ select:focus-visible {
     overflow: visible;
   }
 
-  .cf-visual-content,
-  .dt-body {
-    overflow-y: visible;
+  .cf-inspector-gutter {
+    height: auto;
+    top: max(12px, calc(50vh - 180px));
+    padding: 0;
   }
 
   .cf-float-nav {
-    position: sticky;
-    top: max(12px, calc(50vh - 180px));
-    align-self: flex-start;
     max-height: min(360px, calc(50vh - 12px));
-    margin-bottom: 0;
-    padding-right: 0;
   }
 
-  .cf-scroll-jump {
+  .cf-inspector-gutter__bottom {
     display: none;
   }
 

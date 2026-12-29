@@ -180,7 +180,7 @@ def run():
                     assert list_rect["y"] == 36, list_rect
                 nav_width = nav.bounding_box()["width"]
                 assert 24 <= nav_width <= 35, (width, direction, nav_width)
-                gutter = page.locator(".cf-visual-stage").bounding_box()["width"] - page.locator(".cf-visual-content").bounding_box()["width"]
+                gutter = page.locator(".cf-visual-stage").evaluate("el => el.clientWidth") - page.locator(".cf-visual-content").bounding_box()["width"]
                 assert gutter <= 37, (width, direction, gutter)
                 print(f"{width}px {theme} {direction}: nav {nav_width:.1f}px, content gutter {gutter:.1f}px", flush=True)
                 expect(nav.get_by_role("button", name="Jump to Messages section (12)")).to_be_visible()
@@ -227,21 +227,24 @@ def run():
                   const el = document.querySelector('[data-nav-section="' + section + '"]');
                   return el && el.getBoundingClientRect().top >= -10 && el.getBoundingClientRect().top < 160;
                 }""", arg="Input" if direction == "request" else "Output")
-            # Disabled nav and fewer than two messages must release the gutter.
+            # Disabled nav and fewer than two messages must not leave nav in DOM;
+            # gutter stays compact (<=37px for scroll jump buttons if scrollable, 0px otherwise).
             page.evaluate('localStorage.setItem("llmv:showFloatNav", "false")')
             page.reload()
             stage = page.locator(".cf-visual-stage")
             content = page.locator(".cf-visual-content")
             expect(content).to_be_visible()
             expect(nav).to_have_count(0)
-            assert abs(stage.bounding_box()["width"] - content.bounding_box()["width"]) < 1
+            gutter_no_nav = stage.evaluate("el => el.clientWidth") - content.bounding_box()["width"]
+            assert gutter_no_nav <= (37 if stage.evaluate("el => el.scrollHeight - el.clientHeight > 24") else 1)
             page.evaluate('localStorage.setItem("llmv:showFloatNav", "true")')
             full_response = flow["response_body"]
             flow["response_body"] = json.dumps({**res, "output": res["output"][:1]})
             page.reload()
             expect(page.locator("[data-nav-msg]")).to_have_count(1)
             expect(nav).to_have_count(0)
-            assert abs(stage.bounding_box()["width"] - content.bounding_box()["width"]) < 1
+            gutter_one = stage.evaluate("el => el.clientWidth") - content.bounding_box()["width"]
+            assert gutter_one <= (37 if stage.evaluate("el => el.scrollHeight - el.clientHeight > 24") else 1)
             flow["response_body"] = full_response
             page.close()
         browser.close()

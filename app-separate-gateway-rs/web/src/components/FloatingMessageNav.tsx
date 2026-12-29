@@ -33,9 +33,10 @@ function buildWindowedSlots(entries: NavEntry[], curPos: number): PageSlot[] {
   return slots;
 }
 
-export function FloatingMessageNav({ watchKey, contentRef }: {
+export function FloatingMessageNav({ watchKey, contentRef, scrollRef }: {
   watchKey: string;
   contentRef: RefObject<HTMLDivElement | null>;
+  scrollRef?: RefObject<HTMLDivElement | null>;
 }) {
   const [visible, setVisible] = useState(false);
   const [entries, setEntries] = useState<NavEntry[]>([]);
@@ -64,17 +65,17 @@ export function FloatingMessageNav({ watchKey, contentRef }: {
   }, [watchKey, contentRef]);
 
   useEffect(() => {
-    const container = contentRef.current;
-    if (!container) {
+    const scroller = scrollRef?.current ?? contentRef.current;
+    if (!scroller) {
       setVisible(false);
       return;
     }
 
     const onScroll = () => {
-      const scrolled = container.scrollTop > 180 || window.scrollY > 180;
+      const scrolled = scroller.scrollTop > 180 || window.scrollY > 180;
       setVisible(scrolled);
       if (entries.length === 0) return;
-      const anchorY = Math.max(container.getBoundingClientRect().top, 0) + 80;
+      const anchorY = Math.max(scroller.getBoundingClientRect().top, 0) + 80;
       let best = 0;
       for (let i = 0; i < entries.length; i++) {
         const rect = entries[i].el.getBoundingClientRect();
@@ -88,13 +89,13 @@ export function FloatingMessageNav({ watchKey, contentRef }: {
     };
 
     onScroll();
-    container.addEventListener("scroll", onScroll, { passive: true });
+    scroller.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => {
-      container.removeEventListener("scroll", onScroll);
+      scroller.removeEventListener("scroll", onScroll);
       window.removeEventListener("scroll", onScroll);
     };
-  }, [entries, contentRef, watchKey]);
+  }, [entries, contentRef, scrollRef, watchKey]);
 
   const slots = useMemo(() => buildWindowedSlots(entries, curPos), [entries, curPos]);
 
