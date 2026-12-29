@@ -748,6 +748,25 @@ def test_route_ordering():
             assert names == ["mid", "zeta", "alpha", "beta"], names
     print("PASS route creation ordering, reorder API, CSRF, and restart persistence")
 
+def test_unmatched_warn_logging():
+    with tempfile.TemporaryDirectory(prefix="llmv-unmatched-warn-") as tmp:
+        db = Path(tmp) / "flows.sqlite"
+        port1 = free_port()
+        with server(tmp, db, port1, password=PASSWORD):
+            assert request(port1, "/proxy/nonexistent/v1/chat/completions", "POST", {"model": "x"})[0] == 404
+            assert request(port1, "/v1/chat/completions", "POST", {"model": "x"})[0] == 404
+        log1 = (Path(tmp) / f"server-{port1}.log").read_text()
+        assert "WARN" in log1 and "unknown route" in log1 and "/proxy/nonexistent/v1/chat/completions" in log1, log1
+        assert "no matching proxy prefix" in log1 and "/v1/chat/completions" in log1, log1
+
+        port2 = free_port()
+        with server(tmp, db, port2, extra=("--no-warn-unmatched",)):
+            assert request(port2, "/proxy/nonexistent/v1/chat/completions", "POST", {"model": "x"})[0] == 404
+            assert request(port2, "/v1/chat/completions", "POST", {"model": "x"})[0] == 404
+        log2 = (Path(tmp) / f"server-{port2}.log").read_text()
+        assert "unmatched request" not in log2, log2
+    print("PASS unmatched request console warn logging (default on, --no-warn-unmatched disables)")
+
 if __name__ == "__main__":
     main()
     test_default_database()
@@ -758,5 +777,6 @@ if __name__ == "__main__":
     test_service_base_path()
     test_batch_delete_and_cleanup()
     test_route_ordering()
+    test_unmatched_warn_logging()
     from relay_compat import run as verify_relays
     verify_relays(server, free_port, request, data)

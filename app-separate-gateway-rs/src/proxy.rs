@@ -51,12 +51,17 @@ fn forward_headers(input: &HeaderMap, request: bool) -> HeaderMap {
 
 pub async fn proxy(app: App, name: String, settings: Settings, req: Request) -> ApiResult<Response> {
     let started = now();
-    let route = app
-        .db
-        .route(name.clone())
-        .await?
-        .filter(|r| r.enabled)
-        .ok_or_else(|| Error(StatusCode::NOT_FOUND, "Unknown or disabled route".into()))?;
+    let route = match app.db.route(name.clone()).await? {
+        Some(r) if r.enabled => r,
+        Some(_) => {
+            crate::warn_unmatched(&app, req.method(), req.uri().path(), "disabled route");
+            return Err(Error(StatusCode::NOT_FOUND, "Unknown or disabled route".into()));
+        }
+        None => {
+            crate::warn_unmatched(&app, req.method(), req.uri().path(), "unknown route");
+            return Err(Error(StatusCode::NOT_FOUND, "Unknown or disabled route".into()));
+        }
+    };
     // Preserve the raw encoded suffix and query; never accept a caller-provided upstream origin.
     let (parts, body) = req.into_parts();
     if parts.method == axum::http::Method::CONNECT || parts.headers.contains_key(header::UPGRADE) {

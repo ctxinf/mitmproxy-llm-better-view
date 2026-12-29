@@ -52,6 +52,9 @@ struct Args {
     /// Optional extra trusted CA certificate (PEM) for private HTTPS upstreams.
     #[arg(long)]
     upstream_ca: Option<PathBuf>,
+    /// Disable console warning logs for incoming requests that do not match any enabled route.
+    #[arg(long)]
+    no_warn_unmatched: bool,
 }
 
 // Only unreserved ASCII path segments are accepted. Reject ambiguous encodings,
@@ -173,6 +176,7 @@ struct App {
     client: reqwest::Client,
     salt: Vec<u8>,
     secure_cookie: bool,
+    warn_unmatched: bool,
     login_limit: Arc<tokio::sync::Semaphore>,
 }
 #[derive(RustEmbed)]
@@ -192,7 +196,10 @@ async fn main() -> Result<()> {
         }
     }
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("llm_better_view_gateway=warn")),
+        )
         .init();
     // Explicitly use the same TLS crypto provider for the HTTP client and server.
     #[allow(deprecated)]
@@ -256,6 +263,7 @@ async fn main() -> Result<()> {
         client,
         salt,
         secure_cookie,
+        warn_unmatched: !args.no_warn_unmatched,
         login_limit: Arc::new(tokio::sync::Semaphore::new(2)),
     };
     let admin = Router::new()
@@ -311,6 +319,12 @@ async fn main() -> Result<()> {
     }
     Ok(())
 }
+pub(crate) fn warn_unmatched(app: &App, method: &Method, path: &str, reason: &str) {
+    if app.warn_unmatched {
+        tracing::warn!(method = %method, path = %path, reason, "unmatched request");
+    }
+}
+
 // Dispatch only the configured prefix, using the same settings snapshot for
 // matching and forwarding. The reserved admin router is always more specific.
 async fn dispatch(State(app): State<App>, req: Request) -> ApiResult<Response> {
@@ -321,6 +335,7 @@ async fn dispatch(State(app): State<App>, req: Request) -> ApiResult<Response> {
         outer_path
     } else if outer_path == app.base_path {
         if req.method() != Method::GET && req.method() != Method::HEAD {
+            warn_unmatched(&app, req.method(), outer_path, "method not allowed at base_path");
             return Ok(StatusCode::NOT_FOUND.into_response());
         }
         let query = req.uri().query().map(|q| format!("?{q}")).unwrap_or_default();
@@ -329,10 +344,12 @@ async fn dispatch(State(app): State<App>, req: Request) -> ApiResult<Response> {
     } else if let Some(path) = outer_path.strip_prefix(&app.base_path).filter(|p| p.starts_with('/')) {
         path
     } else {
+        warn_unmatched(&app, req.method(), outer_path, "outside base_path");
         return Ok(StatusCode::NOT_FOUND.into_response());
     };
     // Never serve/forward an unmatched admin API path or its encoded variants.
     if path == "/_admin" || path.starts_with("/_admin/") {
+        warn_unmatched(&app, req.method(), outer_path, "unknown admin path");
         return Ok(StatusCode::NOT_FOUND.into_response());
     }
     let settings = app.db.settings().await?;
@@ -345,9 +362,11 @@ async fn dispatch(State(app): State<App>, req: Request) -> ApiResult<Response> {
         {
             return proxy::proxy(app, name.to_owned(), settings, req).await;
         }
+        warn_unmatched(&app, req.method(), outer_path, "invalid route name");
         return Ok(StatusCode::NOT_FOUND.into_response());
     }
     if req.method() != Method::GET && req.method() != Method::HEAD {
+        warn_unmatched(&app, req.method(), outer_path, "no matching proxy prefix");
         return Ok(StatusCode::NOT_FOUND.into_response());
     }
     let is_head = req.method() == Method::HEAD;
@@ -364,6 +383,9 @@ async fn dispatch(State(app): State<App>, req: Request) -> ApiResult<Response> {
         });
     let asset = if is_spa_path { "index.html" } else { path.trim_start_matches('/') };
     let mut response = serve_asset(asset, &app);
+    if response.status() == StatusCode::NOT_FOUND {
+        warn_unmatched(&app, req.method(), outer_path, "not found");
+    }
     if is_head {
         // Fallback handlers do not receive axum's automatic GET/HEAD adaptation.
         if let Some(length) = response.body().size_hint().exact() {

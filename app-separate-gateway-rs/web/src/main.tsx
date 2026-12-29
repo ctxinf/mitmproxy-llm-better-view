@@ -4,7 +4,7 @@ import "./theme";
 import "./style.css";
 import { api, ApiError } from "./api";
 import { groupFlows } from "./grouping";
-import { copyText, notify, useLocalStorageState } from "./hooks";
+import { notify, useLocalStorageState } from "./hooks";
 import {
   DEFAULT_DISPLAY_LAYOUT,
   type Detail,
@@ -24,6 +24,7 @@ import { LoginView } from "./components/LoginView";
 import { SettingsView } from "./components/SettingsView";
 import { ToastContainer } from "./components/ToastContainer";
 import { TopToolbar } from "./components/TopToolbar";
+import { RoutesOverviewList } from "./components/RoutesOverviewList";
 
 import { flowHref, readLocation } from "./navigation";
 import { EMPTY_HOST_ICONS, type HostIcons } from "./hostIcons";
@@ -31,7 +32,7 @@ import { migrateDisplayLayout } from "./displayLayout";
 import { DEFAULT_SUMMARY_VISIBILITY, normalizeSummaryVisibility, type SummaryVisibility } from "./summarySettings";
 
 import { DEFAULT_PAGE_SIZE, clampPageOffset, normalizePageSize } from "./pageSize";
-import { serviceOrigin, servicePath } from "./basePath";
+import { servicePath } from "./basePath";
 
 const EMPTY_FACETS: Facets = { hosts: [], models: [], keys: [], standards: [] };
 const MIN_SPLIT_WIDTH = 240;
@@ -505,21 +506,26 @@ function App() {
                 />
               ) : !selectedId && globalCount === 0 ? (
                 <section className="cf-empty cf-empty--pane">
-                  {routes.length ? <>
-                    <h2>Routes</h2>
-                    <table className="cf-empty-routes">
-                      <thead><tr><th>Gateway base URL</th><th>Upstream</th><th>Status</th></tr></thead>
-                      <tbody>{routes.map(route => {
-                        const url = `${serviceOrigin()}${proxyPrefix}/${route.name}`;
-                        return <tr key={route.name}>
-                          <td><button type="button" className="cf-empty-route-url" title="Copy base URL"
-                            onClick={() => copyText(url, "Base URL copied")}><code>{url}</code></button></td>
-                          <td><code>{route.upstream}</code></td>
-                          <td>{route.enabled ? "Enabled" : "Disabled"}</td>
-                        </tr>;
-                      })}</tbody>
-                    </table>
-                  </> : <>
+                  {routes.length ? (
+                    <div className="cf-empty-routes-card">
+                      <div className="cf-empty-routes-card__head">
+                        <h2>Routes</h2>
+                        <a
+                          href={servicePath("/settings#settings-routes")}
+                          className="cf-btn cf-btn--ghost cf-btn--xs"
+                          onClick={e => {
+                            if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
+                              e.preventDefault();
+                              navigate(servicePath("/settings#settings-routes"));
+                            }
+                          }}
+                        >
+                          Manage
+                        </a>
+                      </div>
+                      <RoutesOverviewList routes={routes} proxyPrefix={proxyPrefix} />
+                    </div>
+                  ) : <>
                     <h2>No routes yet</h2>
                     <a href={servicePath("/settings#settings-routes")} onClick={e => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) { e.preventDefault(); navigate(servicePath("/settings#settings-routes")); } }}>Configure your first route</a>
                   </>}
