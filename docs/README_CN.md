@@ -8,7 +8,7 @@
 <a href="../README.md">English README</a>
 
 > [!TIP]
-> **现在有一个独立的 Gateway 服务**，不需要安装 mitmproxy 或浏览器脚本。
+> **(✨New) 现在有一个独立的 Gateway 服务**，不需要安装 mitmproxy 或浏览器脚本。
 >
 > <details>
 > <summary>独立 Gateway：一键安装与界面预览</summary>

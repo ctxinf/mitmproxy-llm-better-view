@@ -11,7 +11,7 @@
 <a href="docs/README_CN.md">简体中文README</a>
 
 > [!TIP]
-> **LLM Better View is also available as a standalone gateway.** No mitmproxy or userscript required.
+> **(✨New) LLM Better View is also available as a standalone gateway.** No mitmproxy or userscript required.
 >
 > <details>
 > <summary>Standalone gateway: install and preview</summary>
