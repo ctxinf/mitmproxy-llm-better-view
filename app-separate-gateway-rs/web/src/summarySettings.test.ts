@@ -6,11 +6,15 @@ import { extractEffort, extractSummary } from "./components/FlowInspector";
 import { SummaryChip } from "./components/SummaryChip";
 import { DEFAULT_SUMMARY_VISIBILITY, SUMMARY_FIELD_DEFS, normalizeSummaryVisibility, summaryPart, visibleSummaryParts } from "./summarySettings";
 
-test("summary preferences preserve old explicit false and default new fields enabled except api_key", () => {
+test("summary preferences preserve old explicit false and default new fields enabled except choices, sse_events, and api_key", () => {
   assert.equal(Object.keys(DEFAULT_SUMMARY_VISIBILITY).length, 17);
   assert.equal(DEFAULT_SUMMARY_VISIBILITY.api_key, false);
+  assert.equal(DEFAULT_SUMMARY_VISIBILITY.choices, false);
+  assert.equal(DEFAULT_SUMMARY_VISIBILITY.sse_events, false);
   assert.ok(
-    SUMMARY_FIELD_DEFS.filter((f) => f.id !== "api_key").every((f) => DEFAULT_SUMMARY_VISIBILITY[f.id] === true),
+    SUMMARY_FIELD_DEFS
+      .filter((f) => !["api_key", "choices", "sse_events"].includes(f.id))
+      .every((f) => DEFAULT_SUMMARY_VISIBILITY[f.id] === true),
   );
   assert.deepEqual(normalizeSummaryVisibility(null), DEFAULT_SUMMARY_VISIBILITY);
   const updated = normalizeSummaryVisibility({ model: false, tools: false, tokens: "false", unknown: false });
@@ -19,6 +23,8 @@ test("summary preferences preserve old explicit false and default new fields ena
   assert.equal(updated.tokens, true);
   assert.equal(updated.effort, true);
   assert.equal(updated.api_key, false);
+  assert.equal(updated.choices, false);
+  assert.equal(updated.sse_events, false);
   assert.equal(Object.hasOwn(updated, "unknown"), false);
 });
 
@@ -34,19 +40,20 @@ test("every protocol summary has unique stable IDs matching all configurable chi
     const parts = [summaryPart("model", fixture.model), ...fixture.reqParts, ...fixture.resParts, summaryPart("api_key", "sk-**xx")];
     assert.equal(new Set(parts.map(p => p.id)).size, parts.length);
     parts.forEach(p => union.add(p.id));
-    const hidden = normalizeSummaryVisibility({ model: false, tokens: false, api_key: false });
+    const hidden = normalizeSummaryVisibility({ model: false, tokens: false, api_key: false, choices: true, sse_events: true });
     assert.deepEqual(visibleSummaryParts(parts, hidden).map(p => p.id), parts.filter(p => !["model", "tokens", "api_key"].includes(p.id)).map(p => p.id));
     assert.deepEqual(
       visibleSummaryParts(parts, DEFAULT_SUMMARY_VISIBILITY).map(p => p.id),
-      parts.filter(p => p.id !== "api_key").map(p => p.id),
+      parts.filter(p => !["api_key", "choices", "sse_events"].includes(p.id)).map(p => p.id),
     );
   }
   assert.deepEqual([...union].sort(), SUMMARY_FIELD_DEFS.map(f => f.id).sort());
   // Cache hit percentages
-  assert.equal(fixtures[0].resParts.find(p => p.id === "tokens")?.value, "12 (50% cache)");
-  assert.equal(fixtures[1].resParts.find(p => p.id === "tokens")?.value, "12 (80% cache)");
-  assert.equal(fixtures[2].resParts.find(p => p.id === "tokens")?.value, "12 (80% cache)");
-  assert.equal(fixtures[3].resParts.find(p => p.id === "tokens")?.value, "10 (50% cache)");
+  assert.equal(fixtures[0].resParts.find(p => p.id === "tokens")?.sub?.text, "(50%)");
+  assert.equal(fixtures[0].resParts.find(p => p.id === "tokens")?.sub?.title, "Cache hit rate: 50%");
+  assert.equal(fixtures[1].resParts.find(p => p.id === "tokens")?.sub?.text, "(80%)");
+  assert.equal(fixtures[2].resParts.find(p => p.id === "tokens")?.sub?.text, "(80%)");
+  assert.equal(fixtures[3].resParts.find(p => p.id === "tokens")?.sub?.text, "(50%)");
 });
 
 test("extractEffort handles optional effort across API standards", () => {

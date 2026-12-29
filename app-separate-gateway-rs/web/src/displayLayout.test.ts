@@ -4,15 +4,16 @@ import { migrateDisplayLayout } from "./displayLayout";
 import { DEFAULT_DISPLAY_LAYOUT } from "./types";
 
 test("old combined field retains position and checked state for both new fields", () => {
-  const { method, message_count, ...oldEnabled } = DEFAULT_DISPLAY_LAYOUT.enabled;
+  const { method, message_count, finish_reason, ...oldEnabled } = DEFAULT_DISPLAY_LAYOUT.enabled;
   for (const path of [true, false]) {
     const got = migrateDisplayLayout({
       line1: ["key", "host", "model", "icon", "client", "ago", "time"],
       line2: ["preview", "path"],
       enabled: { ...oldEnabled, path },
     });
-    assert.deepEqual(got.line1, ["key", "host", "model", "icon", "client", "ago", "time", "message_count"]);
+    assert.deepEqual(got.line1, ["key", "host", "model", "icon", "client", "ago", "time", "message_count", "finish_reason"]);
     assert.equal(got.enabled.message_count, false);
+    assert.equal(got.enabled.finish_reason, false);
     assert.deepEqual(got.line2, ["preview", "method", "path"]);
     assert.equal(got.enabled.method, path);
     assert.equal(got.enabled.path, path);
@@ -35,8 +36,8 @@ test("missing or unknown fields recover safely without duplicating known fields"
   const result = migrateDisplayLayout({line1: ["path", "bogus", "path"], line2: ["path"], enabled: {path: false}});
   assert.equal(result.line1[0], "method");
   assert.equal(result.line1[1], "path");
-  assert.equal(new Set([...result.line1, ...result.line2]).size, 11);
-  assert.equal(result.line1.length + result.line2.length, 11);
+  assert.equal(new Set([...result.line1, ...result.line2]).size, 12);
+  assert.equal(result.line1.length + result.line2.length, 12);
 });
 
 import { createElement } from "react";

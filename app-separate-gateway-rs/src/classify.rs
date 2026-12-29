@@ -336,6 +336,93 @@ pub fn captured_message_count(standard: &str, body: &[u8]) -> Option<i64> {
     count_message_items(standard, request_payload(&parsed))
 }
 
+fn push_unique(out: &mut Vec<String>, val: &str) {
+    let trimmed = val.trim();
+    if !trimmed.is_empty() && !out.iter().any(|s| s == trimmed) {
+        out.push(trimmed.to_string());
+    }
+}
+
+fn collect_finish_from_json(standard: &str, val: &Value, out: &mut Vec<String>) {
+    match standard {
+        "openai" => {
+            if let Some(choices) = val.get("choices").and_then(Value::as_array) {
+                for c in choices {
+                    if let Some(r) = c.get("finish_reason").and_then(Value::as_str) {
+                        push_unique(out, r);
+                    }
+                }
+            }
+        }
+        "openai-response" => {
+            let target = val.get("response").filter(|v| v.is_object()).unwrap_or(val);
+            if let Some(status) = target.get("status").and_then(Value::as_str) {
+                if matches!(status, "completed" | "incomplete" | "failed" | "cancelled") {
+                    out.clear();
+                    push_unique(out, status);
+                }
+            }
+        }
+        "claude" => {
+            if let Some(r) = val.get("stop_reason").and_then(Value::as_str) {
+                push_unique(out, r);
+            }
+            if let Some(r) = val
+                .get("delta")
+                .and_then(|d| d.get("stop_reason"))
+                .and_then(Value::as_str)
+            {
+                push_unique(out, r);
+            }
+            if let Some(r) = val
+                .get("message")
+                .and_then(|m| m.get("stop_reason"))
+                .and_then(Value::as_str)
+            {
+                push_unique(out, r);
+            }
+        }
+        "gemini" => {
+            let inner = val.get("response").filter(|v| v.is_object()).unwrap_or(val);
+            if let Some(cands) = inner.get("candidates").and_then(Value::as_array) {
+                for c in cands {
+                    if let Some(r) = c.get("finishReason").and_then(Value::as_str) {
+                        push_unique(out, r);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn extract_finish_reason(standard: &str, content_type: &str, body: &[u8]) -> String {
+    if body.is_empty() || standard == "other" {
+        return String::new();
+    }
+    let mut reasons = Vec::new();
+    let is_sse = content_type.to_ascii_lowercase().contains("text/event-stream");
+    if is_sse {
+        if let Ok(text) = std::str::from_utf8(body) {
+            for line in text.lines() {
+                let Some(rest) = line.strip_prefix("data:") else {
+                    continue;
+                };
+                let payload = rest.trim();
+                if payload.is_empty() || payload == "[DONE]" {
+                    continue;
+                }
+                if let Ok(val) = serde_json::from_str::<Value>(payload) {
+                    collect_finish_from_json(standard, &val, &mut reasons);
+                }
+            }
+        }
+    } else if let Ok(val) = serde_json::from_slice::<Value>(body) {
+        collect_finish_from_json(standard, &val, &mut reasons);
+    }
+    reasons.join(", ")
+}
+
 pub fn classify(url: &Url, headers: &HeaderMap, body: &[u8], salt: &[u8]) -> Metadata {
     let parsed: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
     let input = request_payload(&parsed);

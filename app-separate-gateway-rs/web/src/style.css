@@ -16,6 +16,22 @@
   --cf-flow-selected-bg: #d4e5fd;
   --cf-flow-selected-hover: #c5dcfb;
   --cf-flow-dimmed-bg: #eef1f6;
+  --cf-stripe-odd-bg: repeating-linear-gradient(
+      135deg,
+      rgba(14, 165, 233, 0.085) 0,
+      rgba(14, 165, 233, 0.085) 2px,
+      transparent 2px,
+      transparent 7px
+    )
+    rgba(240, 249, 255, 0.55);
+  --cf-stripe-even-bg: repeating-linear-gradient(
+      45deg,
+      rgba(244, 63, 94, 0.075) 0,
+      rgba(244, 63, 94, 0.075) 2px,
+      transparent 2px,
+      transparent 7px
+    )
+    rgba(255, 241, 242, 0.5);
 
   /* Borders */
   --cf-border: #e2e8f0;
@@ -91,6 +107,22 @@
   --cf-flow-selected-bg: #253858;
   --cf-flow-selected-hover: #2d4368;
   --cf-flow-dimmed-bg: rgba(148, 163, 184, 0.08);
+  --cf-stripe-odd-bg: repeating-linear-gradient(
+      135deg,
+      rgba(56, 189, 248, 0.095) 0,
+      rgba(56, 189, 248, 0.095) 2px,
+      transparent 2px,
+      transparent 7px
+    )
+    rgba(12, 34, 48, 0.28);
+  --cf-stripe-even-bg: repeating-linear-gradient(
+      45deg,
+      rgba(251, 113, 133, 0.09) 0,
+      rgba(251, 113, 133, 0.09) 2px,
+      transparent 2px,
+      transparent 7px
+    )
+    rgba(46, 18, 28, 0.24);
 
   --cf-border: #262e3f;
   --cf-border-strong: #374359;
@@ -1043,7 +1075,25 @@ select:focus-visible {
 .cf-popover--routes {
   width: min(460px, calc(100vw - 24px));
   padding: 8px;
-  gap: 6px;
+}
+
+.cf-routes-popover__layout {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.cf-routes-popover__main {
+  flex: 1;
+  min-width: 0;
+}
+
+.cf-routes-popover__aside {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  padding-top: 1px;
 }
 
 .cf-routes-pin-badge {
@@ -1592,6 +1642,14 @@ select:focus-visible {
   padding: 5px 8px;
 }
 
+.cf-flow-row.is-stripe-odd {
+  background: var(--cf-stripe-odd-bg);
+}
+
+.cf-flow-row.is-stripe-even {
+  background: var(--cf-stripe-even-bg);
+}
+
 .cf-flow-row:hover {
   background: var(--cf-surface-hover);
 }
@@ -1740,6 +1798,18 @@ select:focus-visible {
   background: var(--cf-surface);
   color: var(--cf-text);
   font-variant-numeric: tabular-nums;
+}
+
+.cf-flow-row__key {
+  border: 1px solid var(--cf-border-strong);
+  background: var(--cf-surface);
+  color: var(--cf-text-secondary);
+}
+
+.cf-flow-row__finish {
+  border: 1px solid var(--cf-border);
+  background: var(--cf-surface-subtle);
+  color: var(--cf-text-secondary);
 }
 
 .cf-flow-row__tail {
@@ -2056,6 +2126,10 @@ select:focus-visible {
   white-space: nowrap;
   color: var(--cf-text);
   font-weight: 500;
+}
+.cf-summary-field__sub.is-good {
+  color: var(--cf-good-text);
+  font-weight: 600;
 }
 .cf-summary-key { margin-left: auto; }
 

@@ -127,6 +127,7 @@ pub async fn proxy(app: App, name: String, settings: Settings, req: Request) -> 
         preview_role: meta.preview_role.clone(),
         preview_text: meta.preview_text.clone(),
         message_count: meta.message_count,
+        finish_reason: String::new(),
         client: String::new(),
     };
     app.db

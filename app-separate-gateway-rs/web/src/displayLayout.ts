@@ -32,7 +32,23 @@ export function migrateDisplayLayout(value: unknown): DisplayLayout {
   }
   const line1 = readLine(saved.line1);
   const line2 = readLine(saved.line2);
-  for (const id of DEFAULT_DISPLAY_LAYOUT.line1) append(line1, id);
+  for (const id of DEFAULT_DISPLAY_LAYOUT.line1) {
+    if (id === "finish_reason" && !seen.has("finish_reason")) {
+      const idx1 = line1.indexOf("message_count");
+      if (idx1 !== -1) {
+        seen.add("finish_reason");
+        line1.splice(idx1 + 1, 0, "finish_reason");
+        continue;
+      }
+      const idx2 = line2.indexOf("message_count");
+      if (idx2 !== -1) {
+        seen.add("finish_reason");
+        line2.splice(idx2 + 1, 0, "finish_reason");
+        continue;
+      }
+    }
+    append(line1, id);
+  }
   for (const id of DEFAULT_DISPLAY_LAYOUT.line2) append(line2, id);
   const enabled = { ...DEFAULT_DISPLAY_LAYOUT.enabled };
   for (const id of fields) {

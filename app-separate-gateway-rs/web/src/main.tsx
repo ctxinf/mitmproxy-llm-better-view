@@ -94,13 +94,14 @@ function App() {
     "llmv:v1:nonTargetApiMode",
     "none",
   );
+  const [stripedRows, setStripedRows] = useLocalStorageState<boolean>("llmv:v1:stripedRows", false);
   const [savedDisplayLayout, setDisplayLayout] = useLocalStorageState<DisplayLayout>(
     "llmv:v7:displayLayout",
     DEFAULT_DISPLAY_LAYOUT,
   );
   const displayLayout = useMemo(() => migrateDisplayLayout(savedDisplayLayout), [savedDisplayLayout]);
   const [savedSummaryVisibility, setSummaryVisibility] = useLocalStorageState<SummaryVisibility>(
-    "llmv:v2:summaryVisibility",
+    "llmv:v3:summaryVisibility",
     DEFAULT_SUMMARY_VISIBILITY,
   );
   const summaryVisibility = useMemo(
@@ -126,8 +127,9 @@ function App() {
     setGroupMode("none");
     if (nonTargetApiMode === "hide") setOffset(0);
     setNonTargetApiMode("none");
+    setStripedRows(false);
     setDisplayLayout(DEFAULT_DISPLAY_LAYOUT);
-  }, [setGroupMode, nonTargetApiMode, setNonTargetApiMode, setDisplayLayout]);
+  }, [setGroupMode, nonTargetApiMode, setNonTargetApiMode, setStripedRows, setDisplayLayout]);
 
   const refreshSession = useCallback(() => {
     setBootError("");
@@ -428,6 +430,8 @@ function App() {
               onGroupModeChange={setGroupMode}
               nonTargetApiMode={nonTargetApiMode}
               onNonTargetApiModeChange={changeNonTargetApiMode}
+              stripedRows={stripedRows}
+              onStripedRowsChange={setStripedRows}
               gapMinutes={gapMinutes}
               displayLayout={displayLayout}
               onDisplayLayoutChange={setDisplayLayout}

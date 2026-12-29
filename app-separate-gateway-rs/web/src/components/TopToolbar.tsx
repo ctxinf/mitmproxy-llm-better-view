@@ -237,96 +237,100 @@ export function TopToolbar({
                   role="dialog"
                   aria-label="Reverse proxy routes"
                 >
-                  <div className="cf-popover__top cf-popover__top--end">
-                    <a
-                      href={servicePath("/settings#settings-routes")}
-                      className="cf-icon-btn cf-icon-btn--xs"
-                      title="Manage routes in Settings"
-                      aria-label="Manage routes in Settings"
-                      style={{ textDecoration: "none" }}
-                      onClick={(e) => {
-                        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-                        e.preventDefault();
-                        setRoutesPinned(false);
-                        setRoutesHovered(false);
-                        onOpenRoutes();
-                      }}
-                    >
-                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                        <path
-                          d="M6.5 3.5H3.75A1.25 1.25 0 0 0 2.5 4.75v7.5A1.25 1.25 0 0 0 3.75 13.5h7.5a1.25 1.25 0 0 0 1.25-1.25V9.5M9.5 2.5h4v4M13.5 2.5 7.5 8.5"
-                          stroke="currentColor"
-                          strokeWidth="1.35"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      </svg>
-                    </a>
-                  </div>
-
-                  {routes.length === 0 ? (
-                    <div className="cf-routes-popover__empty">No routes configured yet.</div>
-                  ) : (
-                    <div className="cf-routes-popover__list">
-                      {routes.map((route, idx) => {
-                        const baseUrl = `${origin}${proxyPrefix}/${route.name}`;
-                        return (
-                          <div
-                            key={route.name}
-                            className={`cf-routes-popover__item ${route.enabled ? "" : "is-disabled"}`}
-                          >
-                            <div className="cf-routes-popover__item-head">
-                              <span className="cf-routes-popover__index cf-tabular">{idx + 1}.</span>
-                              <span
-                                className={`cf-routes-dot ${route.enabled ? "is-enabled" : "is-disabled"}`}
-                                aria-hidden="true"
-                              />
-                              <span className="cf-routes-popover__name">{route.name}</span>
-                              {!route.enabled && (
-                                <span className="cf-routes-popover__status">Disabled</span>
-                              )}
-                            </div>
-                            <div className="cf-routes-popover__endpoints">
-                              <button
-                                type="button"
-                                className="cf-routes-endpoint-card"
-                                title="Click to copy local endpoint"
-                                onClick={() => copyText(baseUrl, "Base URL copied")}
+                  <div className="cf-routes-popover__layout">
+                    <div className="cf-routes-popover__main">
+                      {routes.length === 0 ? (
+                        <div className="cf-routes-popover__empty">No routes configured yet.</div>
+                      ) : (
+                        <div className="cf-routes-popover__list">
+                          {routes.map((route, idx) => {
+                            const baseUrl = `${origin}${proxyPrefix}/${route.name}`;
+                            return (
+                              <div
+                                key={route.name}
+                                className={`cf-routes-popover__item ${route.enabled ? "" : "is-disabled"}`}
                               >
-                                <code>{baseUrl}</code>
-                              </button>
-                              <div className="cf-routes-popover__target-row">
-                                <svg
-                                  className="cf-routes-popover__l-arrow"
-                                  width="14"
-                                  height="14"
-                                  viewBox="0 0 14 14"
-                                  fill="none"
-                                  aria-hidden="true"
-                                >
-                                  <path
-                                    d="M3 1.5v7h8.5m0 0-2.5-2.5m2.5 2.5L9 11"
-                                    stroke="currentColor"
-                                    strokeWidth="1.3"
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
+                                <div className="cf-routes-popover__item-head">
+                                  <span className="cf-routes-popover__index cf-tabular">{idx + 1}.</span>
+                                  <span
+                                    className={`cf-routes-dot ${route.enabled ? "is-enabled" : "is-disabled"}`}
+                                    aria-hidden="true"
                                   />
-                                </svg>
-                                <button
-                                  type="button"
-                                  className="cf-routes-endpoint-card"
-                                  title="Click to copy target endpoint"
-                                  onClick={() => copyText(route.upstream, "Upstream URL copied")}
-                                >
-                                  <code>{route.upstream}</code>
-                                </button>
+                                  <span className="cf-routes-popover__name">{route.name}</span>
+                                  {!route.enabled && (
+                                    <span className="cf-routes-popover__status">Disabled</span>
+                                  )}
+                                </div>
+                                <div className="cf-routes-popover__endpoints">
+                                  <button
+                                    type="button"
+                                    className="cf-routes-endpoint-card"
+                                    title="Click to copy local endpoint"
+                                    onClick={() => copyText(baseUrl, "Base URL copied")}
+                                  >
+                                    <code>{baseUrl}</code>
+                                  </button>
+                                  <div className="cf-routes-popover__target-row">
+                                    <svg
+                                      className="cf-routes-popover__l-arrow"
+                                      width="14"
+                                      height="14"
+                                      viewBox="0 0 14 14"
+                                      fill="none"
+                                      aria-hidden="true"
+                                    >
+                                      <path
+                                        d="M3 1.5v7h8.5m0 0-2.5-2.5m2.5 2.5L9 11"
+                                        stroke="currentColor"
+                                        strokeWidth="1.3"
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                      />
+                                    </svg>
+                                    <button
+                                      type="button"
+                                      className="cf-routes-endpoint-card"
+                                      title="Click to copy target endpoint"
+                                      onClick={() => copyText(route.upstream, "Upstream URL copied")}
+                                    >
+                                      <code>{route.upstream}</code>
+                                    </button>
+                                  </div>
+                                </div>
                               </div>
-                            </div>
-                          </div>
-                        );
-                      })}
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
-                  )}
+
+                    <div className="cf-routes-popover__aside">
+                      <a
+                        href={servicePath("/settings#settings-routes")}
+                        className="cf-icon-btn cf-icon-btn--xs"
+                        title="Manage routes in Settings"
+                        aria-label="Manage routes in Settings"
+                        style={{ textDecoration: "none" }}
+                        onClick={(e) => {
+                          if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                          e.preventDefault();
+                          setRoutesPinned(false);
+                          setRoutesHovered(false);
+                          onOpenRoutes();
+                        }}
+                      >
+                        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                          <path
+                            d="M6.5 3.5H3.75A1.25 1.25 0 0 0 2.5 4.75v7.5A1.25 1.25 0 0 0 3.75 13.5h7.5a1.25 1.25 0 0 0 1.25-1.25V9.5M9.5 2.5h4v4M13.5 2.5 7.5 8.5"
+                            stroke="currentColor"
+                            strokeWidth="1.35"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                      </a>
+                    </div>
+                  </div>
                 </div>
               )}
             </div>

@@ -13,7 +13,17 @@ export function SummaryChip({ part }: { part: SummaryPart }) {
       <span
         className={`cf-summary-field__value ${isKey || part.id === "model" ? "cf-mono" : "cf-tabular"}`}
         title={isKey ? undefined : String(part.value)}
-      >{part.value}</span>
+      >
+        {part.value}
+        {part.sub && (
+          <span
+            className={`cf-summary-field__sub ${part.sub.tone ? `is-${part.sub.tone}` : ""}`}
+            title={part.sub.title}
+          >
+            {" "}{part.sub.text}
+          </span>
+        )}
+      </span>
     </span>
   );
 }

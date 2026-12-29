@@ -58,6 +58,7 @@ const FIELD_LABELS: Record<DisplayFieldId, string> = {
   method: "Method",
   path: "Path",
   message_count: "Message count",
+  finish_reason: "Finish reason",
   ago: "Relative time (ago)",
   preview: "Message preview",
 };
@@ -231,6 +232,8 @@ export function FlowListPane({
   onGroupModeChange,
   nonTargetApiMode = "none",
   onNonTargetApiModeChange,
+  stripedRows = false,
+  onStripedRowsChange,
   gapMinutes,
   displayLayout,
   onDisplayLayoutChange,
@@ -270,6 +273,8 @@ export function FlowListPane({
   onGroupModeChange: (v: GroupMode) => void;
   nonTargetApiMode?: NonTargetApiMode;
   onNonTargetApiModeChange?: (v: NonTargetApiMode) => void;
+  stripedRows?: boolean;
+  onStripedRowsChange?: (v: boolean) => void;
   gapMinutes: number;
   displayLayout: DisplayLayout;
   onDisplayLayoutChange: (next: DisplayLayout) => void;
@@ -427,7 +432,7 @@ export function FlowListPane({
         ) : null;
       case "key":
         return flow.key_mask ? (
-          <span key="key" className="cf-chip cf-chip--mono" title={flow.key_mask}>
+          <span key="key" className="cf-chip cf-chip--mono cf-flow-row__key" title={`API key: ${flow.key_mask}`}>
             {flow.key_mask}
           </span>
         ) : null;
@@ -450,6 +455,16 @@ export function FlowListPane({
           </span>
         );
       }
+      case "finish_reason":
+        return flow.finish_reason ? (
+          <span
+            key="finish_reason"
+            className="cf-chip cf-chip--mono cf-flow-row__finish"
+            title={`Finish reason: ${flow.finish_reason}`}
+          >
+            {flow.finish_reason}
+          </span>
+        ) : null;
       case "ago":
         return (
           <span
@@ -709,6 +724,39 @@ export function FlowListPane({
                     </div>
                   </>
                 )}
+
+                {onStripedRowsChange && (
+                  <>
+                    <div className="cf-popover__divider" />
+
+                    <div className="cf-popover__section">
+                      <div className="cf-popover__heading">Striped rows</div>
+                      <div
+                        className="cf-segmented cf-segmented--full"
+                        role="tablist"
+                        aria-label="Striped row background"
+                      >
+                        {(
+                          [
+                            [false, "Off"],
+                            [true, "On"],
+                          ] as const
+                        ).map(([val, label]) => (
+                          <button
+                            key={label}
+                            type="button"
+                            role="tab"
+                            aria-selected={stripedRows === val}
+                            className={`cf-segmented__btn ${stripedRows === val ? "is-active" : ""}`}
+                            onClick={() => onStripedRowsChange(val)}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -853,7 +901,9 @@ export function FlowListPane({
       )}
 
       <div className="cf-flow-scroll">
-        {groups.map((group) => {
+        {(() => {
+          let visibleRowIdx = 0;
+          return groups.map((group) => {
           const timeKey = `time:${group.id}`;
           const timeCollapsed = timeGroup && collapsed.has(timeKey);
           const timeAsc = ascGroups.has(timeKey);
@@ -957,6 +1007,11 @@ export function FlowListPane({
 
                       {!sessionCollapsed &&
                         orderedItems.map((flow) => {
+                          const stripeClass = stripedRows
+                            ? visibleRowIdx++ % 2 === 0
+                              ? "is-stripe-odd"
+                              : "is-stripe-even"
+                            : "";
                           const mapping = buildRouteMapping(flow, routeMap, proxyPrefix);
                           const line1Nodes = displayLayout.line1
                             .map((f) => renderFieldNode(f, flow, mapping))
@@ -975,7 +1030,7 @@ export function FlowListPane({
                                 nonTargetApiMode === "dim" && flow.standard === "other"
                                   ? "is-non-target-dimmed"
                                   : ""
-                              }`}
+                              } ${stripeClass}`}
                               onClick={() => onSelect(flow.id)}
                             >
                               <div className="cf-flow-row__top">
@@ -1013,7 +1068,8 @@ export function FlowListPane({
                 })}
             </div>
           );
-        })}
+        });
+        })()}
 
         {!itemCount && (
           <div className="cf-empty">

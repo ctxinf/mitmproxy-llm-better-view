@@ -50,7 +50,7 @@ export function SummarySettings({ visibility, onChange }: Props) {
           <InfoHint
             label="Inspector summary chips"
             description="Choose which metadata chips (model, effort, stream flag, tokens with cache hit %, message/tool counts, finish status, SSE events, masked API key) appear in the flow inspector header bar."
-            defaultValue={`All except API key (${SUMMARY_FIELD_DEFS.length - 1}/${SUMMARY_FIELD_DEFS.length} enabled)`}
+            defaultValue={`${SUMMARY_FIELD_DEFS.length - 3}/${SUMMARY_FIELD_DEFS.length} enabled (Choices, SSE events, API key off)`}
           />
         </span>
         <span className="cf-kv-flat__value">
@@ -89,7 +89,17 @@ function SummaryDialog({ visibility, onChange, onClose }: Props & { onClose: () 
           checked={checked}
           onChange={(e) => onChange({ ...visibility, [id]: e.currentTarget.checked })}
         />
-        <SummaryChip part={summaryPart(field.id, field.example)} />
+        <SummaryChip
+          part={
+            field.id === "tokens"
+              ? summaryPart(field.id, field.example, {
+                  text: "(68%)",
+                  title: "Cache hit rate: 68%",
+                  tone: "good",
+                })
+              : summaryPart(field.id, field.example)
+          }
+        />
       </label>
     );
   };

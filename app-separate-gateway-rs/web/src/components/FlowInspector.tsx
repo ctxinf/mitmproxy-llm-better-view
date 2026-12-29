@@ -58,12 +58,16 @@ export function extractEffort(req: Record<string, unknown> | null): string {
   return "";
 }
 
-function formatTokensWithCache(total: number, cached: number, inputTotal: number): string {
+function tokenSummaryPart(total: number, cached: number, inputTotal: number): SummaryPart {
   if (cached > 0 && inputTotal > 0) {
     const pct = Math.min(100, Math.round((cached / inputTotal) * 100));
-    return `${total.toLocaleString()} (${pct}% cache)`;
+    return summaryPart("tokens", total.toLocaleString(), {
+      text: `(${pct}%)`,
+      title: `Cache hit rate: ${pct}%`,
+      tone: "good",
+    });
   }
-  return total.toLocaleString();
+  return summaryPart("tokens", total.toLocaleString());
 }
 
 export function extractSummary(
@@ -116,7 +120,7 @@ export function extractSummary(
       ].join(", ");
       resParts.push(summaryPart("choices", choices.length));
       if (tokens > 0) {
-        resParts.push(summaryPart("tokens", formatTokensWithCache(tokens, cached, promptTokens)));
+        resParts.push(tokenSummaryPart(tokens, cached, promptTokens));
       }
       if (finish) resParts.push(summaryPart("finish", finish));
       if (eventCount > 0) resParts.push(summaryPart("sse_events", eventCount));
@@ -141,7 +145,7 @@ export function extractSummary(
       const status = typeof target.status === "string" ? target.status : "";
       if (output > 0) resParts.push(summaryPart("outputs", output));
       if (tokens > 0) {
-        resParts.push(summaryPart("tokens", formatTokensWithCache(tokens, cached, inputTokens)));
+        resParts.push(tokenSummaryPart(tokens, cached, inputTokens));
       }
       if (status) resParts.push(summaryPart("status", status));
       if (eventCount > 0) resParts.push(summaryPart("sse_events", eventCount));
@@ -166,7 +170,7 @@ export function extractSummary(
       const stop = typeof res.stop_reason === "string" ? res.stop_reason : "";
       if (content > 0) resParts.push(summaryPart("blocks", content));
       if (total > 0) {
-        resParts.push(summaryPart("tokens", formatTokensWithCache(total, cacheRead, totalInput)));
+        resParts.push(tokenSummaryPart(total, cacheRead, totalInput));
       }
       if (stop) resParts.push(summaryPart("stop_reason", stop));
       if (eventCount > 0) resParts.push(summaryPart("sse_events", eventCount));
@@ -195,7 +199,7 @@ export function extractSummary(
       ].join(", ");
       resParts.push(summaryPart("candidates", candidates.length));
       if (total > 0) {
-        resParts.push(summaryPart("tokens", formatTokensWithCache(total, cached, promptTokens)));
+        resParts.push(tokenSummaryPart(total, cached, promptTokens));
       }
       if (finish) resParts.push(summaryPart("finish", finish));
       if (eventCount > 0) resParts.push(summaryPart("sse_events", eventCount));

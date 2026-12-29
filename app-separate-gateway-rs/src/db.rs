@@ -1,5 +1,7 @@
 use crate::host_icons::HostIcon;
-use crate::classify::{Metadata, captured_message_count, client_from_headers_json, fingerprint};
+use crate::classify::{
+    Metadata, captured_message_count, client_from_headers_json, extract_finish_reason, fingerprint,
+};
 use anyhow::{Context, Result, anyhow, bail};
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter, types::Value as SqlValue};
 use serde::{Deserialize, Serialize};
@@ -125,6 +127,7 @@ pub struct Flow {
     pub preview_role: String,
     pub preview_text: String,
     pub message_count: Option<i64>,
+    pub finish_reason: String,
     pub client: String,
 }
 #[derive(Serialize)]
@@ -161,7 +164,7 @@ pub struct Facets {
     pub standards: Vec<(String, i64)>,
 }
 
-const COLS: &str = "id,started,finished,route,host,method,path,standard,model,key_id,key_mask,session,session_source,status,state,content_type,req_bytes,res_bytes,req_truncated,res_truncated,error,preview_role,preview_text,request_headers,message_count";
+const COLS: &str = "id,started,finished,route,host,method,path,standard,model,key_id,key_mask,session,session_source,status,state,content_type,req_bytes,res_bytes,req_truncated,res_truncated,error,preview_role,preview_text,request_headers,message_count,finish_reason";
 fn row_flow(r: &rusqlite::Row<'_>) -> rusqlite::Result<Flow> {
     let req_headers: String = r.get(23)?;
     Ok(Flow {
@@ -189,6 +192,7 @@ fn row_flow(r: &rusqlite::Row<'_>) -> rusqlite::Result<Flow> {
         preview_role: r.get(21)?,
         preview_text: r.get(22)?,
         message_count: r.get(24)?,
+        finish_reason: r.get(25)?,
         client: client_from_headers_json(&req_headers),
     })
 }
@@ -206,7 +210,7 @@ impl Db {
             standard TEXT NOT NULL, model TEXT NOT NULL,key_id TEXT NOT NULL,key_mask TEXT NOT NULL,session TEXT NOT NULL,session_source TEXT NOT NULL,
             status INTEGER,state TEXT NOT NULL DEFAULT 'pending',content_type TEXT NOT NULL DEFAULT '',req_bytes INTEGER NOT NULL,res_bytes INTEGER NOT NULL DEFAULT 0,
             req_truncated INTEGER NOT NULL,res_truncated INTEGER NOT NULL DEFAULT 0,error TEXT,request_headers TEXT NOT NULL,response_headers TEXT NOT NULL DEFAULT '[]',
-            request_body BLOB NOT NULL,response_id TEXT,preview_role TEXT NOT NULL DEFAULT '',preview_text TEXT NOT NULL DEFAULT '',message_count INTEGER);
+            request_body BLOB NOT NULL,response_id TEXT,preview_role TEXT NOT NULL DEFAULT '',preview_text TEXT NOT NULL DEFAULT '',message_count INTEGER,finish_reason TEXT NOT NULL DEFAULT '');
             CREATE TABLE IF NOT EXISTS chunks(flow_id TEXT NOT NULL REFERENCES flows(id) ON DELETE CASCADE,seq INTEGER NOT NULL,data BLOB NOT NULL,PRIMARY KEY(flow_id,seq));
             CREATE INDEX IF NOT EXISTS flow_time ON flows(started DESC,id DESC);
             CREATE INDEX IF NOT EXISTS flow_host ON flows(host,started DESC);
@@ -245,6 +249,32 @@ impl Db {
                     let Some((rowid, standard, body)) = row else { break; };
                     if let Some(count) = captured_message_count(&standard, &body) {
                         update.execute(params![count,rowid])?;
+                    }
+                    last_rowid = rowid;
+                }
+            }
+            tx.commit()?;
+        }
+        if !existing_cols.iter().any(|col| col == "finish_reason") {
+            let tx = c.transaction()?;
+            tx.execute("ALTER TABLE flows ADD COLUMN finish_reason TEXT NOT NULL DEFAULT ''", [])?;
+            {
+                let mut next = tx.prepare("SELECT rowid,id,standard,content_type FROM flows WHERE rowid>? AND standard IN ('openai','claude','gemini','openai-response') ORDER BY rowid LIMIT 1")?;
+                let mut chunks_stmt = tx.prepare("SELECT data FROM chunks WHERE flow_id=? ORDER BY seq")?;
+                let mut update = tx.prepare("UPDATE flows SET finish_reason=? WHERE rowid=?")?;
+                let mut last_rowid = i64::MIN;
+                loop {
+                    let row: Option<(i64, String, String, String)> = next
+                        .query_row([last_rowid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+                        .optional()?;
+                    let Some((rowid, id, standard, ct)) = row else { break; };
+                    let mut body = Vec::new();
+                    for chunk in chunks_stmt.query_map([&id], |r| r.get::<_, Vec<u8>>(0))? {
+                        body.extend_from_slice(&chunk?);
+                    }
+                    let reason = extract_finish_reason(&standard, &ct, &body);
+                    if !reason.is_empty() {
+                        update.execute(params![reason, rowid])?;
                     }
                     last_rowid = rowid;
                 }
@@ -525,7 +555,31 @@ impl Db {
         total: i64,
         truncated: bool,
     ) -> Result<()> {
-        self.call(move|c|{c.execute("UPDATE flows SET finished=?,state=?,error=?,res_bytes=?,res_truncated=? WHERE id=?",params![now(),state,error,total,truncated,id])?;Ok(())}).await
+        self.call(move |c| {
+            let meta: Option<(String, String)> = c
+                .query_row(
+                    "SELECT standard,content_type FROM flows WHERE id=?",
+                    [&id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let finish_reason = if let Some((standard, ct)) = meta {
+                let mut stmt = c.prepare("SELECT data FROM chunks WHERE flow_id=? ORDER BY seq")?;
+                let mut body = Vec::new();
+                for chunk in stmt.query_map([&id], |r| r.get::<_, Vec<u8>>(0))? {
+                    body.extend_from_slice(&chunk?);
+                }
+                extract_finish_reason(&standard, &ct, &body)
+            } else {
+                String::new()
+            };
+            c.execute(
+                "UPDATE flows SET finished=?,state=?,error=?,res_bytes=?,res_truncated=?,finish_reason=? WHERE id=?",
+                params![now(), state, error, total, truncated, finish_reason, id],
+            )?;
+            Ok(())
+        })
+        .await
     }
     pub async fn list(&self, f: Filter) -> Result<List> {
         self.call(move |c| {
@@ -592,7 +646,7 @@ impl Db {
     }
     pub async fn detail(&self, id: String) -> Result<Option<Detail>> {
         self.call(move|c|{
-        let base=c.query_row(&format!("SELECT {COLS},response_headers,request_body FROM flows WHERE id=?"),[&id],|r|Ok((row_flow(r)?,r.get::<_,String>(23)?,r.get::<_,String>(25)?,r.get::<_,Vec<u8>>(26)?))).optional()?;
+        let base=c.query_row(&format!("SELECT {COLS},response_headers,request_body FROM flows WHERE id=?"),[&id],|r|Ok((row_flow(r)?,r.get::<_,String>("request_headers")?,r.get::<_,String>("response_headers")?,r.get::<_,Vec<u8>>("request_body")?))).optional()?;
         let Some((flow,h1,h2,req))=base else{return Ok(None)};
         let mut s=c.prepare("SELECT data FROM chunks WHERE flow_id=? ORDER BY seq")?;
         let mut res=Vec::new(); let mut rows=s.query([&id])?;while let Some(r)=rows.next()?{res.extend(r.get::<_,Vec<u8>>(0)?);}

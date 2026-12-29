@@ -3,7 +3,7 @@ export const SUMMARY_FIELD_DEFS = [
   { id: "model", label: "Model", example: "z-ai/glm-5.3-flash" },
   { id: "effort", label: "Effort", example: "low" },
   { id: "stream", label: "Stream", example: "true" },
-  { id: "tokens", label: "Tokens", example: "3,762 (68% cache)" },
+  { id: "tokens", label: "Tokens", example: "3,762" },
   { id: "inputs", label: "Inputs", example: 11 },
   { id: "tools", label: "Tools", example: 6 },
   { id: "outputs", label: "Outputs", example: 2 },
@@ -21,19 +21,31 @@ export const SUMMARY_FIELD_DEFS = [
 
 export type SummaryFieldId = (typeof SUMMARY_FIELD_DEFS)[number]["id"];
 export type SummaryVisibility = Record<SummaryFieldId, boolean>;
-export type SummaryPart = { id: SummaryFieldId; label: string; value: string | number };
+export type SummaryPartSub = { text: string; title: string; tone?: "good" };
+export type SummaryPart = {
+  id: SummaryFieldId;
+  label: string;
+  value: string | number;
+  sub?: SummaryPartSub;
+};
 
 const labels = new Map<SummaryFieldId, string>(SUMMARY_FIELD_DEFS.map(field => [field.id, field.label]));
 
-export function summaryPart(id: SummaryFieldId, value: string | number): SummaryPart {
-  return { id, label: labels.get(id)!, value };
+export function summaryPart(id: SummaryFieldId, value: string | number, sub?: SummaryPartSub): SummaryPart {
+  return sub ? { id, label: labels.get(id)!, value, sub } : { id, label: labels.get(id)!, value };
 }
+
+const DEFAULT_DISABLED_SUMMARY_FIELDS = new Set<SummaryFieldId>([
+  "api_key",
+  "choices",
+  "sse_events",
+]);
 
 export function defaultSummaryFieldEnabled(id: SummaryFieldId): boolean {
-  return id !== "api_key";
+  return !DEFAULT_DISABLED_SUMMARY_FIELDS.has(id);
 }
 
-/** Preserve valid saved booleans; default new fields enabled except api_key (off by default). */
+/** Preserve valid saved booleans; default fields enabled except choices, sse_events, and api_key. */
 export function normalizeSummaryVisibility(saved: unknown): SummaryVisibility {
   const source = saved !== null && typeof saved === "object"
     ? saved as Partial<Record<SummaryFieldId, unknown>> : {};
