@@ -1,3 +1,5 @@
+import { servicePath } from "./basePath";
+
 // Canonical IDs are emitted by the backend header classifier. Keep this list
 // explicit: arbitrary User-Agent strings must never become image URLs.
 export const CLIENT_ICON_CATALOG = new Map<string, string>([
@@ -21,5 +23,5 @@ export const CLIENT_ICON_CATALOG = new Map<string, string>([
 
 export function clientIcon(client: string): { src: string; label: string } | undefined {
   const label = CLIENT_ICON_CATALOG.get(client);
-  return label ? { src: `/icons/client-tools/${client}.svg`, label } : undefined;
+  return label ? { src: servicePath(`/icons/client-tools/${client}.svg`), label } : undefined;
 }

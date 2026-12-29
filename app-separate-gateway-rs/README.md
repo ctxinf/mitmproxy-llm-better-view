@@ -41,7 +41,7 @@ docker compose up -d
 
 Upgrading from the old `gateway` service? Stop and remove it using the old Compose file first; keep the same project and data volume.
 
-Open <http://127.0.0.1:9090> and set the admin password. Change routes, authentication and capture limits in **Settings**. CLI options: `--db`, `--listen`, `--port`, `--no-auth` (first run), or `LLMV_ADMIN_PASSWORD` for initial setup. See `--help` for TLS options.
+Open <http://127.0.0.1:9090> and set the admin password. Change routes, authentication and capture limits in **Settings**. CLI options: `--db`, `--listen`, `--port`, `--no-auth` (first run), or `LLMV_ADMIN_PASSWORD` for initial setup. See `--help` for TLS options. Use `--base-path /gateway` to mount the UI and API under `/gateway/` (default: `/`); client routes begin with `/gateway/proxy/` when using the default route prefix.
 
 Default DB: `llm-better-view-gateway-flows.sqlite` in the user's data directory (Linux: `~/.local/share/llm-better-view-gateway/`; Docker: `/data/.local/share/llm-better-view-gateway/`). Existing databases are reused.
 

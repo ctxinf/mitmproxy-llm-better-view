@@ -41,7 +41,7 @@ docker compose up -d
 
 从旧版 `gateway` 服务升级时，先用旧 Compose 文件停止并移除该服务，保留原项目和数据卷。
 
-打开 <http://127.0.0.1:9090> 设置管理员密码，在 **Settings** 修改路由、登录和捕获上限。CLI 可设置 `--db`、`--listen`、`--port`；首次启动可用 `--no-auth` 或环境变量 `LLMV_ADMIN_PASSWORD`。TLS 参数见 `--help`。
+打开 <http://127.0.0.1:9090> 设置管理员密码，在 **Settings** 修改路由、登录和捕获上限。CLI 可设置 `--db`、`--listen`、`--port`；首次启动可用 `--no-auth` 或环境变量 `LLMV_ADMIN_PASSWORD`。TLS 参数见 `--help`。使用 `--base-path /gateway` 将界面和 API 部署在 `/gateway/` 下（默认：`/`），采用默认路由前缀时，客户端路径以 `/gateway/proxy/` 开头。
 
 默认数据库文件为 `llm-better-view-gateway-flows.sqlite`，保存在用户数据目录（Linux：`~/.local/share/llm-better-view-gateway/`；Docker：`/data/.local/share/llm-better-view-gateway/`）。已有数据库会继续使用。
 

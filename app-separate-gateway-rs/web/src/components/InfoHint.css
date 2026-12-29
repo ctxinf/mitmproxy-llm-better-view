@@ -1,0 +1,62 @@
+/* Small default-value hints in Settings. Portalling keeps them above cards and grids. */
+.cf-setting-info-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.cf-info-hint {
+  display: inline-flex;
+  flex: 0 0 20px;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--cf-text-muted);
+  cursor: help;
+}
+
+.cf-info-hint__mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.cf-info-hint:hover,
+.cf-info-hint:focus-visible {
+  color: var(--cf-text);
+  background: var(--cf-surface-hover);
+}
+
+.cf-info-tooltip {
+  position: fixed;
+  z-index: 1200;
+  width: max-content;
+  max-width: min(260px, calc(100vw - 16px));
+  padding: 6px 9px;
+  border: 1px solid var(--cf-border-strong);
+  border-radius: var(--cf-radius-md);
+  background: var(--cf-surface);
+  color: var(--cf-text);
+  box-shadow: 0 4px 12px rgba(0,0,0,.18);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.cf-info-tooltip[hidden] {
+  display: none;
+}

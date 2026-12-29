@@ -37,6 +37,9 @@ struct Args {
     listen: IpAddr,
     #[arg(long, default_value_t = 9090)]
     port: u16,
+    /// Mount the entire gateway under a URL path (e.g. /llm); defaults to the server root.
+    #[arg(long, default_value = "/", value_parser = normalize_base_path)]
+    base_path: String,
     #[arg(long, env = "LLMV_ADMIN_PASSWORD", hide_env_values = true)]
     admin_password: Option<String>,
     /// Explicit first-run opt-in. Subsequent changes are made through the web UI.
@@ -49,6 +52,25 @@ struct Args {
     /// Optional extra trusted CA certificate (PEM) for private HTTPS upstreams.
     #[arg(long)]
     upstream_ca: Option<PathBuf>,
+}
+
+// Only unreserved ASCII path segments are accepted. Reject ambiguous encodings,
+// dot segments and path/query delimiters before using the mount in routes,
+// cookies or the embedded HTML.
+fn normalize_base_path(value: &str) -> std::result::Result<String, String> {
+    let err = "Base path must be / or an absolute path with non-empty ASCII URL-safe segments";
+    if value == "/" {
+        return Ok(String::new());
+    }
+    let path = value.strip_suffix('/').unwrap_or(value);
+    let segments = path.strip_prefix('/').ok_or_else(|| err.to_string())?;
+    if path.len() > 512 || !segments.split('/').all(|segment| {
+        !segment.is_empty() && segment != "." && segment != ".." &&
+            segment.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~'))
+    }) {
+        return Err(err.into());
+    }
+    Ok(path.to_string())
 }
 
 const DEFAULT_DB_FILENAME: &str = "llm-better-view-gateway-flows.sqlite";
@@ -145,6 +167,8 @@ struct App {
     db: Db,
     db_path: PathBuf,
     listen: String,
+    base_path: String,
+    index_html: Arc<Vec<u8>>,
     startup_args: Vec<String>,
     client: reqwest::Client,
     salt: Vec<u8>,
@@ -174,6 +198,7 @@ async fn main() -> Result<()> {
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let args = Args::parse();
+    let index_html = Arc::new(mounted_index_html(&args.base_path)?);
     let db_path = args.db.unwrap_or_else(default_db_path);
     if let Some(parent) = db_path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
@@ -219,11 +244,14 @@ async fn main() -> Result<()> {
     let client = client.build()?;
     let addr = SocketAddr::new(args.listen, args.port);
     let scheme = if secure_cookie { "https" } else { "http" };
-    let listen = format!("{scheme}://{addr}");
+    let listen = format!("{scheme}://{addr}{}", args.base_path);
+    let admin_path = format!("{}/_admin", args.base_path);
     let app = App {
         db,
         db_path: db_path.clone(),
         listen: listen.clone(),
+        base_path: args.base_path,
+        index_html,
         startup_args: sanitized_startup_args(),
         client,
         salt,
@@ -252,7 +280,7 @@ async fn main() -> Result<()> {
             header::HeaderValue::from_static("no-store"),
         ));
     let router = Router::new()
-        .nest("/_admin", admin)
+        .nest(&admin_path, admin)
         .fallback(dispatch)
         .with_state(app);
     println!("LLM Better View Gateway listening on {listen}");
@@ -282,7 +310,23 @@ async fn main() -> Result<()> {
 // Dispatch only the configured prefix, using the same settings snapshot for
 // matching and forwarding. The reserved admin router is always more specific.
 async fn dispatch(State(app): State<App>, req: Request) -> ApiResult<Response> {
-    let path = req.uri().path();
+    let outer_path = req.uri().path();
+    // The admin router is mounted directly at the full external path. For
+    // fallback dispatch, strip the mount only at a whole segment boundary.
+    let path = if app.base_path.is_empty() {
+        outer_path
+    } else if outer_path == app.base_path {
+        if req.method() != Method::GET && req.method() != Method::HEAD {
+            return Ok(StatusCode::NOT_FOUND.into_response());
+        }
+        let query = req.uri().query().map(|q| format!("?{q}")).unwrap_or_default();
+        let location = format!("{}/{}", app.base_path, query);
+        return Ok((StatusCode::PERMANENT_REDIRECT, [(header::LOCATION, location)]).into_response());
+    } else if let Some(path) = outer_path.strip_prefix(&app.base_path).filter(|p| p.starts_with('/')) {
+        path
+    } else {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    };
     // Never serve/forward an unmatched admin API path or its encoded variants.
     if path == "/_admin" || path.starts_with("/_admin/") {
         return Ok(StatusCode::NOT_FOUND.into_response());
@@ -315,7 +359,7 @@ async fn dispatch(State(app): State<App>, req: Request) -> ApiResult<Response> {
             valid_id && valid_suffix && parts.next().is_none()
         });
     let asset = if is_spa_path { "index.html" } else { path.trim_start_matches('/') };
-    let mut response = serve_asset(asset);
+    let mut response = serve_asset(asset, &app);
     if is_head {
         // Fallback handlers do not receive axum's automatic GET/HEAD adaptation.
         if let Some(length) = response.body().size_hint().exact() {
@@ -325,15 +369,32 @@ async fn dispatch(State(app): State<App>, req: Request) -> ApiResult<Response> {
     }
     Ok(response)
 }
-fn serve_asset(path: &str) -> Response {
-    if let Some(a) = Assets::get(path) {
-        let kind = mime_guess::from_path(path)
-            .first_or_octet_stream()
-            .to_string();
-        ([(header::CONTENT_TYPE,kind),(header::CACHE_CONTROL,if path=="index.html"{"no-cache".into()}else{"public, max-age=3600".into()}),(header::CONTENT_SECURITY_POLICY,"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'".into()),(header::X_CONTENT_TYPE_OPTIONS,"nosniff".into()),(header::REFERRER_POLICY,"no-referrer".into())],a.data.into_owned()).into_response()
-    } else {
-        StatusCode::NOT_FOUND.into_response()
+fn mounted_index_html(base_path: &str) -> Result<Vec<u8>> {
+    let asset = Assets::get("index.html").context("Embedded index.html not found")?;
+    let html = std::str::from_utf8(asset.data.as_ref()).context("Embedded index.html is not UTF-8")?;
+    // Both markers are built into the trusted frontend entry point. Fail at
+    // startup rather than serve a partially mounted HTML document.
+    const META: &str = r#"name="llmv-base-path" content="""#;
+    const BASE: &str = r#"<base href="/""#;
+    if html.matches(META).count() != 1 || html.matches(BASE).count() != 1 {
+        bail!("Embedded index.html is missing or duplicates the mount-path placeholders");
     }
+    Ok(html.replace(META, &format!(r#"name="llmv-base-path" content="{base_path}""#))
+        .replace(BASE, &format!(r#"<base href="{base_path}/""#))
+        .into_bytes())
+}
+fn serve_asset(path: &str, app: &App) -> Response {
+    let body = if path == "index.html" {
+        app.index_html.as_ref().clone()
+    } else if let Some(asset) = Assets::get(path) {
+        asset.data.into_owned()
+    } else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let kind = mime_guess::from_path(path)
+        .first_or_octet_stream()
+        .to_string();
+    ([(header::CONTENT_TYPE,kind),(header::CACHE_CONTROL,if path=="index.html"{"no-cache".into()}else{"public, max-age=3600".into()}),(header::CONTENT_SECURITY_POLICY,"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'".into()),(header::X_CONTENT_TYPE_OPTIONS,"nosniff".into()),(header::REFERRER_POLICY,"no-referrer".into())],body).into_response()
 }
 async fn list(
     State(a): State<App>,
@@ -468,6 +529,7 @@ async fn system_info(State(a): State<App>, h: HeaderMap) -> ApiResult<Json<serde
             "build_time": build_time_ms(),
         },
         "listen": a.listen,
+        "base_path": a.base_path,
         "startup_args": a.startup_args,
         "db_path": a.db_path.to_string_lossy(),
         "db_bytes": db_bytes,

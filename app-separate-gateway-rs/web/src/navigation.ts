@@ -1,13 +1,15 @@
+import { servicePath, stripServicePath, serviceBasePath } from "./basePath";
+
 export type InspectorTab = "request" | "response" | "http";
 
 export type HttpSubTab = "headers" | "request" | "response" | "timing";
 
 export function flowHref(id: string, tab: InspectorTab = "request", httpSubTab?: HttpSubTab) {
-  return `/flows/${encodeURIComponent(id)}/${tab}${tab === "http" && httpSubTab ? `/${httpSubTab}` : ""}`;
+  return servicePath(`/flows/${encodeURIComponent(id)}/${tab}${tab === "http" && httpSubTab ? `/${httpSubTab}` : ""}`);
 }
 
-export function readLocation({pathname, hash}: Pick<Location, "pathname" | "hash">) {
-  const path = pathname.replace(/\/+$/, "");
+export function readLocation({pathname, hash}: Pick<Location, "pathname" | "hash">, base = serviceBasePath()) {
+  const path = (stripServicePath(pathname, base) ?? "").replace(/\/+$/, "");
   const settings = path === "/settings";
   const flow = path.match(/^\/flows\/([^/]+)(?:\/(request|response|http(?:\/(?:headers|request|response|timing))?))?$/);
   return {

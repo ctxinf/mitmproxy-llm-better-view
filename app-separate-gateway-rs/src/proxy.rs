@@ -65,7 +65,7 @@ pub async fn proxy(app: App, name: String, settings: Settings, req: Request) -> 
             "Only HTTP(S) reverse proxying is supported".into(),
         ));
     }
-    let prefix = format!("{}/{name}", settings.proxy_prefix);
+    let prefix = format!("{}{}/{name}", app.base_path, settings.proxy_prefix);
     let suffix = parts
         .uri
         .path()

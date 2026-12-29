@@ -39,6 +39,6 @@ test("Responses inspector summary yields consistent label/value pairs, including
     response:{output:[{},{}],usage:{total_tokens:3762},status:"completed"},meta:{event_count:79}
   },0,"");
   assert.equal(result.model,"fixture");
-  assert.deepEqual(result.reqParts,[{label:"Inputs",value:11},{label:"Tools",value:6},{label:"Stream",value:"true"}]);
-  assert.deepEqual(result.resParts,[{label:"Outputs",value:2},{label:"Tokens",value:(3762).toLocaleString()},{label:"Status",value:"completed"},{label:"SSE events",value:79}]);
+  assert.deepEqual(result.reqParts,[{id:"inputs",label:"Inputs",value:11},{id:"tools",label:"Tools",value:6},{id:"stream",label:"Stream",value:"true"}]);
+  assert.deepEqual(result.resParts,[{id:"outputs",label:"Outputs",value:2},{id:"tokens",label:"Tokens",value:(3762).toLocaleString()},{id:"status",label:"Status",value:"completed"},{id:"sse_events",label:"SSE events",value:79}]);
 });

@@ -9,6 +9,8 @@ import { HttpDevToolsView } from "./HttpDevToolsView";
 import { ProviderIcon } from "./ProviderIcon";
 import type { HostIcons } from "../hostIcons";
 import { LlmVisualizer } from "./llm/LlmVisualizer";
+import { SummaryChip } from "./SummaryChip";
+import { DEFAULT_SUMMARY_VISIBILITY, summaryPart, visibleSummaryParts, type SummaryPart, type SummaryVisibility } from "../summarySettings";
 
 import { flowHref, type HttpSubTab, type InspectorTab } from "../navigation";
 
@@ -17,8 +19,6 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
 }
-
-export type SummaryPart = { label: string; value: string | number };
 
 export function extractSummary(
   standard: Standard,
@@ -44,9 +44,9 @@ export function extractSummary(
     if (req) {
       const msgs = Array.isArray(req.messages) ? req.messages.length : 0;
       const tools = Array.isArray(req.tools) ? req.tools.length : 0;
-      reqParts.push({ label: "Messages", value: msgs });
-      if (tools > 0) reqParts.push({ label: "Tools", value: tools });
-      reqParts.push({ label: "Stream", value: req.stream ? "true" : "false" });
+      reqParts.push(summaryPart("messages", msgs));
+      if (tools > 0) reqParts.push(summaryPart("tools", tools));
+      reqParts.push(summaryPart("stream", req.stream ? "true" : "false"));
     }
     if (res) {
       const choices = Array.isArray(res.choices) ? res.choices : [];
@@ -59,19 +59,19 @@ export function extractSummary(
             .filter((x): x is string => typeof x === "string" && x.length > 0),
         ),
       ].join(", ");
-      resParts.push({ label: "Choices", value: choices.length });
-      if (tokens > 0) resParts.push({ label: "Tokens", value: tokens.toLocaleString() });
-      if (finish) resParts.push({ label: "Finish", value: finish });
-      if (eventCount > 0) resParts.push({ label: "SSE events", value: eventCount });
+      resParts.push(summaryPart("choices", choices.length));
+      if (tokens > 0) resParts.push(summaryPart("tokens", tokens.toLocaleString()));
+      if (finish) resParts.push(summaryPart("finish", finish));
+      if (eventCount > 0) resParts.push(summaryPart("sse_events", eventCount));
     }
   } else if (standard === "openai-response") {
     if (req) {
       const input = req.input;
       const count = Array.isArray(input) ? input.length : input ? 1 : 0;
       const tools = Array.isArray(req.tools) ? req.tools.length : 0;
-      reqParts.push({ label: "Inputs", value: count });
-      if (tools > 0) reqParts.push({ label: "Tools", value: tools });
-      reqParts.push({ label: "Stream", value: req.stream ? "true" : "false" });
+      reqParts.push(summaryPart("inputs", count));
+      if (tools > 0) reqParts.push(summaryPart("tools", tools));
+      reqParts.push(summaryPart("stream", req.stream ? "true" : "false"));
     }
     if (res) {
       const target = (res.response && typeof res.response === "object"
@@ -81,18 +81,18 @@ export function extractSummary(
       const usage = target.usage as Record<string, unknown> | undefined;
       const tokens = typeof usage?.total_tokens === "number" ? usage.total_tokens : 0;
       const status = typeof target.status === "string" ? target.status : "";
-      if (output > 0) resParts.push({ label: "Outputs", value: output });
-      if (tokens > 0) resParts.push({ label: "Tokens", value: tokens.toLocaleString() });
-      if (status) resParts.push({ label: "Status", value: status });
-      if (eventCount > 0) resParts.push({ label: "SSE events", value: eventCount });
+      if (output > 0) resParts.push(summaryPart("outputs", output));
+      if (tokens > 0) resParts.push(summaryPart("tokens", tokens.toLocaleString()));
+      if (status) resParts.push(summaryPart("status", status));
+      if (eventCount > 0) resParts.push(summaryPart("sse_events", eventCount));
     }
   } else if (standard === "claude") {
     if (req) {
       const msgs = Array.isArray(req.messages) ? req.messages.length : 0;
       const tools = Array.isArray(req.tools) ? req.tools.length : 0;
-      reqParts.push({ label: "Messages", value: msgs });
-      if (tools > 0) reqParts.push({ label: "Tools", value: tools });
-      reqParts.push({ label: "Stream", value: req.stream ? "true" : "false" });
+      reqParts.push(summaryPart("messages", msgs));
+      if (tools > 0) reqParts.push(summaryPart("tools", tools));
+      reqParts.push(summaryPart("stream", req.stream ? "true" : "false"));
     }
     if (res) {
       const content = Array.isArray(res.content) ? res.content.length : 0;
@@ -101,10 +101,10 @@ export function extractSummary(
         (typeof usage?.input_tokens === "number" ? usage.input_tokens : 0) +
         (typeof usage?.output_tokens === "number" ? usage.output_tokens : 0);
       const stop = typeof res.stop_reason === "string" ? res.stop_reason : "";
-      if (content > 0) resParts.push({ label: "Blocks", value: content });
-      if (total > 0) resParts.push({ label: "Tokens", value: total.toLocaleString() });
-      if (stop) resParts.push({ label: "Stop reason", value: stop });
-      if (eventCount > 0) resParts.push({ label: "SSE events", value: eventCount });
+      if (content > 0) resParts.push(summaryPart("blocks", content));
+      if (total > 0) resParts.push(summaryPart("tokens", total.toLocaleString()));
+      if (stop) resParts.push(summaryPart("stop_reason", stop));
+      if (eventCount > 0) resParts.push(summaryPart("sse_events", eventCount));
     }
   } else if (standard === "gemini") {
     if (req) {
@@ -113,8 +113,8 @@ export function extractSummary(
         : req) as Record<string, unknown>;
       const contents = Array.isArray(inner.contents) ? inner.contents.length : 0;
       const tools = Array.isArray(inner.tools) ? inner.tools.length : 0;
-      reqParts.push({ label: "Contents", value: contents });
-      if (tools > 0) reqParts.push({ label: "Tools", value: tools });
+      reqParts.push(summaryPart("contents", contents));
+      if (tools > 0) reqParts.push(summaryPart("tools", tools));
     }
     if (res) {
       const inner = (res.response && typeof res.response === "object"
@@ -130,10 +130,10 @@ export function extractSummary(
             .filter((x): x is string => typeof x === "string" && x.length > 0),
         ),
       ].join(", ");
-      resParts.push({ label: "Candidates", value: candidates.length });
-      if (total > 0) resParts.push({ label: "Tokens", value: total.toLocaleString() });
-      if (finish) resParts.push({ label: "Finish", value: finish });
-      if (eventCount > 0) resParts.push({ label: "SSE events", value: eventCount });
+      resParts.push(summaryPart("candidates", candidates.length));
+      if (total > 0) resParts.push(summaryPart("tokens", total.toLocaleString()));
+      if (finish) resParts.push(summaryPart("finish", finish));
+      if (eventCount > 0) resParts.push(summaryPart("sse_events", eventCount));
     }
   }
 
@@ -153,6 +153,7 @@ export function FlowInspector({
   routeMap,
   showFloatNav = true,
   activeTab, httpSubTab, onTabChange, proxyPrefix, hostIcons,
+  summaryVisibility = DEFAULT_SUMMARY_VISIBILITY,
   onDelete,
 }: {
   flow: Detail;
@@ -163,6 +164,7 @@ export function FlowInspector({
   onTabChange: (tab: InspectorTab, subTab?: HttpSubTab) => void;
   proxyPrefix: string;
   hostIcons?: HostIcons;
+  summaryVisibility?: SummaryVisibility;
   onDelete: (id: string) => void;
 }) {
 
@@ -283,23 +285,12 @@ export function FlowInspector({
             {formatDateTime(flow.started)}
           </span>
 
-          {[
-            ...(summary.model ? [{ label: "Model", value: summary.model }] : []),
+          {visibleSummaryParts([
+            ...(summary.model ? [summaryPart("model", summary.model)] : []),
             ...summary.reqParts,
             ...summary.resParts,
-          ].map(part => (
-            <span key={part.label} className="cf-summary-field">
-              <span className="cf-summary-field__label">{part.label}</span>
-              <span className={`cf-summary-field__value ${part.label === "Model" ? "cf-mono" : "cf-tabular"}`} title={String(part.value)}>{part.value}</span>
-            </span>
-          ))}
-
-          {flow.key_mask && (
-            <span className="cf-summary-field cf-summary-key" title="Masked API key">
-              <span className="cf-summary-field__label">API key</span>
-              <span className="cf-summary-field__value cf-mono">{flow.key_mask}</span>
-            </span>
-          )}
+            ...(flow.key_mask ? [summaryPart("api_key", flow.key_mask)] : []),
+          ], summaryVisibility).map(part => <SummaryChip key={part.id} part={part} />)}
         </div>
       </div>
 

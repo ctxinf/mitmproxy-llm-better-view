@@ -42,6 +42,7 @@ const webBuildTime = Number.isSafeInteger(overrideTimestamp) && overrideTimestam
 
 // Build standalone React 19 UI reusing root protocol transfer services and types via "@" alias.
 export default defineConfig({
+  base: "./",
   plugins: [react()],
   define: {
     __WEB_VERSION__: JSON.stringify(webVersion),

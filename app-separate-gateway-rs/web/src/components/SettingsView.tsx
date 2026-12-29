@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FocusEvent, type FormEvent } from "react";
 import { api } from "../api";
+import { serviceOrigin } from "../basePath";
 import { formatDateTime } from "../grouping";
 import { copyText, notify } from "../hooks";
 import type { Route, Settings, SystemInfo } from "../types";
@@ -7,6 +8,9 @@ import { Switch } from "./Switch";
 import { HostIconSettings } from "./HostIconSettings";
 import type { HostIcons } from "../hostIcons";
 import { formatBuildTime } from "./VersionBadge";
+import { InfoHint } from "./InfoHint";
+import { SummarySettings } from "./SummarySettings";
+import type { SummaryVisibility } from "../summarySettings";
 
 type Scheme = "https" | "http";
 
@@ -166,6 +170,15 @@ function CopyRouteUrl({ url, kind }: { url: string; kind: "upstream" | "base" })
   );
 }
 
+function SettingFieldLabel({ id, label, hint }: { id: string; label: string; hint: string }) {
+  return (
+    <span className="cf-setting-info-label">
+      <label htmlFor={id}>{label}</label>
+      <InfoHint label={label} text={hint} />
+    </span>
+  );
+}
+
 export function SettingsView({
   authEnabled,
   pollSeconds,
@@ -176,6 +189,8 @@ export function SettingsView({
   onShowBrandChange,
   hostIcons,
   onHostIconsChange,
+  summaryVisibility,
+  onSummaryVisibilityChange,
   targetSection,
   onTargetHandled,
   onSaved,
@@ -190,6 +205,8 @@ export function SettingsView({
   onShowBrandChange: (v: boolean) => void;
   hostIcons: HostIcons;
   onHostIconsChange: (icons: HostIcons) => void;
+  summaryVisibility: SummaryVisibility;
+  onSummaryVisibilityChange: (next: SummaryVisibility) => void;
   targetSection?: string | null;
   onTargetHandled?: () => void;
   onSaved: () => void;
@@ -210,7 +227,7 @@ export function SettingsView({
   const hostInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const pendingFocusId = useRef<string | null>(null);
 
-  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const origin = serviceOrigin();
   const proxyPrefix = settings?.proxy_prefix ?? "/proxy";
   const proxyPrefixInput = proxyPrefixDraft ?? proxyPrefix;
 
@@ -579,7 +596,7 @@ export function SettingsView({
                 </button>
               </div>
               <p id="proxy-prefix-help" className="cf-muted cf-rp-prefix__help">
-                Default: <code>/proxy</code>. Applies to every route immediately; update your clients' base URLs after changing it.
+                Default: <code>/proxy</code>, after the gateway deployment base path. Changing it updates every route URL immediately.
               </p>
               {proxyPrefixError && (
                 <p className="cf-rp-row__status is-error" role="alert">{proxyPrefixError}</p>
@@ -735,9 +752,10 @@ export function SettingsView({
 
             <form className="cf-settings-form" onSubmit={handleSettingsSubmit}>
               <div className="cf-settings-grid">
-                <label className="cf-field">
-                  <span>Capture limit per direction (MiB)</span>
+                <div className="cf-field">
+                  <SettingFieldLabel id="capture-limit" label="Capture limit per direction (MiB)" hint="Default: 8 MiB per direction." />
                   <input
+                    id="capture-limit"
                     className="cf-input"
                     type="number"
                     min="0"
@@ -751,11 +769,12 @@ export function SettingsView({
                       })
                     }
                   />
-                </label>
+                </div>
 
-                <label className="cf-field">
-                  <span>Max request body size (MiB)</span>
+                <div className="cf-field">
+                  <SettingFieldLabel id="max-request-size" label="Max request body size (MiB)" hint="Default: 32 MiB." />
                   <input
+                    id="max-request-size"
                     className="cf-input"
                     type="number"
                     min="1"
@@ -769,11 +788,12 @@ export function SettingsView({
                       })
                     }
                   />
-                </label>
+                </div>
 
-                <label className="cf-field">
-                  <span>Time group gap (minutes)</span>
+                <div className="cf-field">
+                  <SettingFieldLabel id="time-group-gap" label="Time group gap (minutes)" hint="Default: 30 minutes." />
                   <input
+                    id="time-group-gap"
                     className="cf-input"
                     type="number"
                     min="1"
@@ -783,11 +803,12 @@ export function SettingsView({
                       setSettings({ ...settings, gap_minutes: Number(e.target.value) })
                     }
                   />
-                </label>
+                </div>
 
-                <label className="cf-field">
-                  <span>Live polling interval (seconds)</span>
+                <div className="cf-field">
+                  <SettingFieldLabel id="polling-interval" label="Live polling interval (seconds)" hint="Default: 5 seconds." />
                   <select
+                    id="polling-interval"
                     className="cf-select cf-select--full"
                     value={pollSeconds}
                     onChange={(e) => onPollSecondsChange(Number(e.target.value))}
@@ -799,10 +820,13 @@ export function SettingsView({
                     <option value={10}>10s</option>
                     <option value={30}>30s</option>
                   </select>
-                </label>
+                </div>
 
                 <div className="cf-field cf-switch-field cf-field--span2">
-                  <span>Require admin password</span>
+                  <span className="cf-setting-info-label">
+                    Require admin password
+                    <InfoHint label="Require admin password" text="Default: Enabled. First launch with --no-auth explicitly opts out." />
+                  </span>
                   <div className={`cf-switch-card ${settings.auth_enabled ? "is-on" : ""}`}>
                     <Switch
                       checked={settings.auth_enabled}
@@ -811,14 +835,16 @@ export function SettingsView({
                           ? "Enabled (password required)"
                           : "Disabled (open access)"
                       }
+                      ariaLabel="Require admin password"
                       onChange={(auth_enabled) => setSettings({ ...settings, auth_enabled })}
                     />
                   </div>
                 </div>
 
-                <label className="cf-field cf-field--span2">
-                  <span>New admin password (leave blank to retain current)</span>
+                <div className="cf-field cf-field--span2">
+                  <SettingFieldLabel id="new-admin-password" label="New admin password (leave blank to retain current)" hint="Default: blank. No preset password; blank keeps the current password." />
                   <input
+                    id="new-admin-password"
                     className="cf-input"
                     type="password"
                     autoComplete="new-password"
@@ -826,7 +852,7 @@ export function SettingsView({
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                   />
-                </label>
+                </div>
               </div>
 
               <div className="cf-form-footer">
@@ -856,8 +882,12 @@ export function SettingsView({
           <div className="cf-kv-flat">
             <HostIconSettings routes={rows.flatMap(row => row.savedName && row.savedUpstream ? [{upstream: row.savedUpstream}] : [])}
               icons={hostIcons} onChange={onHostIconsChange} />
+            <SummarySettings visibility={summaryVisibility} onChange={onSummaryVisibilityChange} />
             <div className="cf-kv-flat__row">
-              <span className="cf-kv-flat__label">Site icon and title</span>
+              <span className="cf-kv-flat__label cf-setting-info-label">
+                Site icon and title
+                <InfoHint label="Site icon and title" text="Default: Enabled." />
+              </span>
               <span className="cf-kv-flat__value">
                 <Switch
                   checked={showBrand}
@@ -868,7 +898,10 @@ export function SettingsView({
               </span>
             </div>
             <div className="cf-kv-flat__row">
-              <span className="cf-kv-flat__label">Floating message navigator</span>
+              <span className="cf-kv-flat__label cf-setting-info-label">
+                Floating message navigator
+                <InfoHint label="Floating message navigator" text="Default: Enabled." />
+              </span>
               <span className="cf-kv-flat__value">
                 <Switch
                   checked={showFloatNav}

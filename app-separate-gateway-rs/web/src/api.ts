@@ -1,3 +1,5 @@
+import { servicePath } from "./basePath";
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -7,7 +9,7 @@ export class ApiError extends Error {
   }
 }
 export async function api<T>(path: string, options?: RequestInit): Promise<T> {
-  const response = await fetch("/_admin" + path, {
+  const response = await fetch(servicePath("/_admin" + path), {
     ...options,
     headers: {
       "Content-Type": "application/json",

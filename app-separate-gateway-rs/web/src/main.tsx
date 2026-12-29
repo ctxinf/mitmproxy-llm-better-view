@@ -28,8 +28,11 @@ import { VersionBadge } from "./components/VersionBadge";
 import { flowHref, readLocation } from "./navigation";
 import { EMPTY_HOST_ICONS, type HostIcons } from "./hostIcons";
 import { migrateDisplayLayout } from "./displayLayout";
+import { DEFAULT_SUMMARY_VISIBILITY, normalizeSummaryVisibility, type SummaryVisibility } from "./summarySettings";
 
-const PAGE_SIZE = 100;
+import { DEFAULT_PAGE_SIZE, clampPageOffset, normalizePageSize } from "./pageSize";
+import { serviceOrigin, servicePath } from "./basePath";
+
 const EMPTY_FACETS: Facets = { hosts: [], models: [], keys: [], standards: [] };
 const MIN_SPLIT_WIDTH = 240;
 const MAX_SPLIT_RATIO = 0.65;
@@ -77,6 +80,12 @@ function App() {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [offset, setOffset] = useState(0);
+  const [savedPageSize, setSavedPageSize] = useLocalStorageState<number>("llmv:v1:pageSize", DEFAULT_PAGE_SIZE);
+  const pageSize = normalizePageSize(savedPageSize);
+  const changePageSize = (next: number) => {
+    setSavedPageSize(normalizePageSize(next));
+    setOffset(0);
+  };
   const [gapMinutes, setGapMinutes] = useState(30);
 
   const [groupMode, setGroupMode] = useLocalStorageState<GroupMode>("llmv:v2:groupMode", "none");
@@ -85,6 +94,14 @@ function App() {
     DEFAULT_DISPLAY_LAYOUT,
   );
   const displayLayout = useMemo(() => migrateDisplayLayout(savedDisplayLayout), [savedDisplayLayout]);
+  const [savedSummaryVisibility, setSummaryVisibility] = useLocalStorageState<SummaryVisibility>(
+    "llmv:v1:summaryVisibility",
+    DEFAULT_SUMMARY_VISIBILITY,
+  );
+  const summaryVisibility = useMemo(
+    () => normalizeSummaryVisibility(savedSummaryVisibility),
+    [savedSummaryVisibility],
+  );
   const [showFloatNav, setShowFloatNav] = useLocalStorageState<boolean>("llmv:showFloatNav", true);
   const [listCollapsed, setListCollapsed] = useLocalStorageState("llmv:listCollapsed", false);
   const [splitWidth, setSplitWidth] = useLocalStorageState("llmv:splitWidth", 360);
@@ -130,13 +147,13 @@ function App() {
 
   const handleLogout = async () => {
     await api("/logout", { method: "POST" });
-    navigate("/");
+    navigate(servicePath("/"));
     refreshSession();
   };
 
   const query = useMemo(() => {
     const q = new URLSearchParams({
-      limit: String(PAGE_SIZE),
+      limit: String(pageSize),
       offset: String(offset),
     });
     if (host) q.set("host", host);
@@ -146,7 +163,7 @@ function App() {
     if (from) q.set("from", String(new Date(from).getTime()));
     if (to) q.set("to", String(new Date(to).getTime()));
     return q.toString();
-  }, [host, apiKey, model, standard, from, to, offset]);
+  }, [host, apiKey, model, standard, from, to, offset, pageSize]);
 
   const reportError = useCallback(
     (err: unknown) => {
@@ -159,18 +176,27 @@ function App() {
     [refreshSession],
   );
 
-  const listBusy = useRef(false);
+  const listRequest = useRef<{query: string; controller: AbortController} | null>(null);
   const loadFlows = useCallback(async () => {
-    if (!session?.authenticated || listBusy.current) return;
-    listBusy.current = true;
+    if (!session?.authenticated || listRequest.current?.query === query) return;
+    listRequest.current?.controller.abort();
+    const request = {query, controller: new AbortController()};
+    listRequest.current = request;
+    const options = {signal: request.controller.signal};
     setRefreshing(true);
     try {
       const [flows, fs, settings, routeList] = await Promise.all([
-        api<FlowList>(`/flows?${query}`),
-        api<Facets>("/facets"),
-        api<Settings>("/settings"),
-        api<Route[]>("/routes"),
+        api<FlowList>(`/flows?${query}`, options),
+        api<Facets>("/facets", options),
+        api<Settings>("/settings", options),
+        api<Route[]>("/routes", options),
       ]);
+      if (listRequest.current !== request) return;
+      const validOffset = clampPageOffset(offset, flows.total, pageSize);
+      if (offset !== validOffset) {
+        setOffset(validOffset);
+        return;
+      }
       setData(flows);
       setFacets(fs);
       setGlobalCount(fs.standards.reduce((n, [, count]) => n + count, 0));
@@ -179,12 +205,14 @@ function App() {
       setRoutes(routeList);
       setError("");
     } catch (err) {
-      reportError(err);
+      if (listRequest.current === request && !request.controller.signal.aborted) reportError(err);
     } finally {
-      listBusy.current = false;
-      setRefreshing(false);
+      if (listRequest.current === request) {
+        listRequest.current = null;
+        setRefreshing(false);
+      }
     }
-  }, [session?.authenticated, query, reportError]);
+  }, [session?.authenticated, query, offset, pageSize, reportError]);
 
   const pollMs = Math.max(1000, Math.min(60000, pollSeconds * 1000));
 
@@ -288,7 +316,7 @@ function App() {
       await api(`/flows/${id}`, { method: "DELETE" });
       notify("Flow deleted");
       if (selectedId === id) {
-        navigate("/");
+        navigate(servicePath("/"));
         setDetail(null);
       }
       loadFlows();
@@ -322,11 +350,11 @@ function App() {
         showBrand={showBrand}
         onPageChange={(next) => {
           setSettingsTarget(null);
-          navigate(next === "settings" ? "/settings" : "/");
+          navigate(servicePath(next === "settings" ? "/settings" : "/"));
         }}
         onOpenRoutes={() => {
           setSettingsTarget("settings-routes");
-          navigate("/settings#settings-routes");
+          navigate(servicePath("/settings#settings-routes"));
         }}
         listCollapsed={listCollapsed}
         refreshing={refreshing}
@@ -352,7 +380,8 @@ function App() {
               hostIcons={hostIcons}
               total={data.total}
               offset={offset}
-              pageSize={PAGE_SIZE}
+              pageSize={pageSize}
+              onPageSizeChange={changePageSize}
               itemCount={data.items.length}
               selectedId={selectedId}
               facets={facets}
@@ -421,6 +450,7 @@ function App() {
                   onTabChange={(next, subTab) => navigate(flowHref(selectedId, next, subTab))}
                   proxyPrefix={proxyPrefix}
                   hostIcons={hostIcons}
+                  summaryVisibility={summaryVisibility}
                   routeMap={routeMap}
                   showFloatNav={showFloatNav}
                   onDelete={handleDelete}
@@ -432,7 +462,7 @@ function App() {
                     <table className="cf-empty-routes">
                       <thead><tr><th>Gateway base URL</th><th>Upstream</th><th>Status</th></tr></thead>
                       <tbody>{routes.map(route => {
-                        const url = `${window.location.origin}${proxyPrefix}/${route.name}`;
+                        const url = `${serviceOrigin()}${proxyPrefix}/${route.name}`;
                         return <tr key={route.name}>
                           <td><button type="button" className="cf-empty-route-url" title="Copy base URL"
                             onClick={() => copyText(url, "Base URL copied")}><code>{url}</code></button></td>
@@ -443,7 +473,7 @@ function App() {
                     </table>
                   </> : <>
                     <h2>No routes yet</h2>
-                    <a href="/settings#settings-routes" onClick={e => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) { e.preventDefault(); navigate("/settings#settings-routes"); } }}>Configure your first route</a>
+                    <a href={servicePath("/settings#settings-routes")} onClick={e => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) { e.preventDefault(); navigate(servicePath("/settings#settings-routes")); } }}>Configure your first route</a>
                   </>}
                 </section>
               ) : (
@@ -463,6 +493,8 @@ function App() {
         </main>
       ) : (
         <SettingsView
+          summaryVisibility={summaryVisibility}
+          onSummaryVisibilityChange={setSummaryVisibility}
           showBrand={showBrand}
           onShowBrandChange={setShowBrand}
           hostIcons={hostIcons}

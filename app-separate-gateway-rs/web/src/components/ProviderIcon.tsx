@@ -1,5 +1,6 @@
 import type { Standard } from "../types";
 import { hostIconSrc, iconForHost, type HostIcons } from "../hostIcons";
+import { servicePath } from "../basePath";
 
 export function ProviderIcon({
   standard,
@@ -39,7 +40,7 @@ export function ProviderIcon({
   return (
     <img
       className="cf-provider-icon"
-      src={`/icons/${iconName}.svg`}
+      src={servicePath(`/icons/${iconName}.svg`)}
       width={size}
       height={size}
       alt=""

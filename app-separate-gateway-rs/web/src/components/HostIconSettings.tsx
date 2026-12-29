@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { notify } from "../hooks";
 import { HOST_ICON_CATALOG } from "../hostIconCatalog";
+import { InfoHint } from "./InfoHint";
 import { configuredHosts, hostIconLabel, hostIconSrc, readUploadedIcon, type HostIcon, type HostIcons } from "../hostIcons";
 import type { Route } from "../types";
 
@@ -21,7 +22,10 @@ export function HostIconSettings({ routes, icons, onChange }: {
   return (
     <>
       <div className="cf-kv-flat__row">
-        <span className="cf-kv-flat__label">Host icons</span>
+        <span className="cf-kv-flat__label cf-setting-info-label">
+          Host icons
+          <InfoHint label="Host icons" text="Default: No host overrides. Use the detected API protocol icon." />
+        </span>
         <span className="cf-kv-flat__value">
           <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" onClick={() => setOpen(true)}>
             Configure{Object.keys(icons).length > 0 ? ` (${Object.keys(icons).length})` : ""} ›

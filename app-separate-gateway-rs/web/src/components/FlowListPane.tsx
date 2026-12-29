@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import type {
   DisplayFieldId,
   DisplayLayout,
@@ -10,6 +10,9 @@ import type {
   StandardFilter,
 } from "../types";
 import { labels } from "../types";
+import { paginationSlots } from "../pagination";
+import { PAGE_SIZE_OPTIONS } from "../pageSize";
+import { serviceOrigin } from "../basePath";
 import type { TimeGroup } from "../grouping";
 import { formatAdaptiveTimestamp, formatDateTime, relativeTime } from "../grouping";
 import { useLocalStorageState } from "../hooks";
@@ -17,6 +20,20 @@ import { ClientBadge } from "./ClientBadge";
 import { ProviderIcon } from "./ProviderIcon";
 import type { HostIcons } from "../hostIcons";
 import { RoleBadge } from "./llm/shared/RoleBadge";
+
+type DisplayLine = "line1" | "line2";
+type DropTarget = { line: DisplayLine; before: DisplayFieldId | null };
+
+function fieldDropTarget(zone: HTMLElement, line: DisplayLine, y: number, dragged: DisplayFieldId): DropTarget {
+  const rows = zone.querySelectorAll<HTMLElement>("[data-display-field]");
+  for (const row of rows) {
+    const field = row.dataset.displayField as DisplayFieldId;
+    if (field === dragged) continue;
+    const rect = row.getBoundingClientRect();
+    if (y < rect.top + rect.height / 2) return { line, before: field };
+  }
+  return { line, before: null };
+}
 
 type TimePreset = "all" | "15m" | "1h" | "24h" | "3d" | "7d" | "30d" | "range";
 
@@ -65,7 +82,7 @@ export function flowStatusClass(flow: Flow): string {
 }
 
 export function buildRouteMapping(flow: Flow, routeMap: Map<string, Route>, proxyPrefix: string = "/proxy") {
-  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const origin = serviceOrigin();
   const route = routeMap.get(flow.route);
   let suffix = flow.path;
   let remoteUrl = `https://${flow.host}${flow.path}`;
@@ -207,6 +224,7 @@ export function FlowListPane({
   hostIcons,
   onSelect,
   onOffsetChange,
+  onPageSizeChange,
 }: {
   groups: TimeGroup[];
   total: number;
@@ -243,6 +261,7 @@ export function FlowListPane({
   hostIcons?: HostIcons;
   onSelect: (id: string) => void;
   onOffsetChange: (offset: number) => void;
+  onPageSizeChange: (value: number) => void;
 }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [ascGroups, setAscGroups] = useState<Set<string>>(() => new Set());
@@ -250,18 +269,28 @@ export function FlowListPane({
   const [activePreset, setActivePreset] = useState<TimePreset>("all");
   const [displayOpen, setDisplayOpen] = useState(false);
   const [draggedField, setDraggedField] = useState<DisplayFieldId | null>(null);
-  const [dropZone, setDropZone] = useState<"line1" | "line2" | null>(null);
+  const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
+  const draggedRef = useRef<DisplayFieldId | null>(null);
+  const clearDrag = useCallback(() => {
+    draggedRef.current = null;
+    setDraggedField(null);
+    setDropTarget(null);
+  }, []);
   const displayRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!displayOpen) return;
     const onDown = (e: MouseEvent) => {
       if (displayRef.current && !displayRef.current.contains(e.target as Node)) {
+        clearDrag();
         setDisplayOpen(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setDisplayOpen(false);
+      if (e.key === "Escape") {
+        if (draggedRef.current) clearDrag();
+        else setDisplayOpen(false);
+      }
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
@@ -269,7 +298,11 @@ export function FlowListPane({
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [displayOpen]);
+  }, [displayOpen, clearDrag]);
+
+  useEffect(() => {
+    if (!displayOpen || paneCollapsed) clearDrag();
+  }, [displayOpen, paneCollapsed, clearDrag]);
 
   const toggleGroup = (key: string) => {
     setCollapsed((prev) => {
@@ -358,7 +391,8 @@ export function FlowListPane({
           </span>
         );
       case "client":
-        return flow.client ? <ClientBadge key="client" client={flow.client} /> : null;
+        return flow.client?.trim() ? <ClientBadge key="client" client={flow.client} /> :
+          <span key="client" className="cf-client-icon cf-client-icon--empty" aria-hidden="true" />;
       case "host":
         return flow.host ? (
           <span key="host" className="cf-flow-row__host-primary" title={flow.host}>
@@ -501,7 +535,7 @@ export function FlowListPane({
                   <button
                     type="button"
                     className="cf-btn cf-btn--ghost cf-btn--xs"
-                    onClick={onResetDisplay}
+                    onClick={() => { clearDrag(); onResetDisplay(); }}
                   >
                     Reset
                   </button>
@@ -518,19 +552,32 @@ export function FlowListPane({
                   return (
                     <div
                       key={lineKey}
-                      className={`cf-drop-zone ${dropZone === lineKey ? "is-over" : ""}`}
+                      data-display-line={lineKey}
+                      className={`cf-drop-zone ${dropTarget?.line === lineKey ? "is-over" : ""} ${dropTarget?.line === lineKey && !dropTarget.before ? "is-insert-end" : ""}`}
                       onDragOver={(e) => {
+                        const field = draggedRef.current;
+                        if (!field) return;
                         e.preventDefault();
-                        setDropZone(lineKey);
+                        e.dataTransfer.dropEffect = "move";
+                        const target = fieldDropTarget(e.currentTarget, lineKey, e.clientY, field);
+                        setDropTarget(prev => prev?.line === target.line && prev.before === target.before ? prev : target);
                       }}
-                      onDragLeave={() => setDropZone((z) => (z === lineKey ? null : z))}
+                      onDragLeave={(e) => {
+                        // Moving between descendants is not leaving the drop zone.
+                        const zone = e.currentTarget;
+                        if (e.relatedTarget instanceof Node && zone.contains(e.relatedTarget)) return;
+                        const bounds = zone.getBoundingClientRect();
+                        if (e.clientX >= bounds.left && e.clientX <= bounds.right &&
+                            e.clientY >= bounds.top && e.clientY <= bounds.bottom) return;
+                        setDropTarget(prev => prev?.line === lineKey ? null : prev);
+                      }}
                       onDrop={(e) => {
+                        const field = draggedRef.current;
+                        if (!field) return;
                         e.preventDefault();
-                        setDropZone(null);
-                        if (draggedField) {
-                          moveField(draggedField, lineKey);
-                          setDraggedField(null);
-                        }
+                        const target = fieldDropTarget(e.currentTarget, lineKey, e.clientY, field);
+                        moveField(field, target.line, target.before ?? undefined);
+                        clearDrag();
                       }}
                     >
                       <div className="cf-line-divider">
@@ -545,26 +592,15 @@ export function FlowListPane({
                         <div
                           key={fieldId}
                           draggable
-                          className={`cf-drag-row ${draggedField === fieldId ? "is-dragging" : ""}`}
-                          onDragStart={() => setDraggedField(fieldId)}
-                          onDragEnd={() => {
-                            setDraggedField(null);
-                            setDropZone(null);
+                          data-display-field={fieldId}
+                          className={`cf-drag-row ${draggedField === fieldId ? "is-dragging" : ""} ${dropTarget?.line === lineKey && dropTarget.before === fieldId ? "is-insert-before" : ""}`}
+                          onDragStart={(e) => {
+                            draggedRef.current = fieldId;
+                            setDraggedField(fieldId);
+                            e.dataTransfer.effectAllowed = "move";
+                            e.dataTransfer.setData("text/plain", fieldId);
                           }}
-                          onDragOver={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            setDropZone(lineKey);
-                          }}
-                          onDrop={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            setDropZone(null);
-                            if (draggedField && draggedField !== fieldId) {
-                              moveField(draggedField, lineKey, fieldId);
-                            }
-                            setDraggedField(null);
-                          }}
+                          onDragEnd={clearDrag}
                         >
                           <span className="cf-drag-handle" title="Drag to reorder or move line">
                             <DragHandleIcon />
@@ -907,27 +943,38 @@ export function FlowListPane({
       </div>
 
       <footer className="cf-list-footer">
-        <span className="cf-tabular">
-          {total ? offset + 1 : 0}–{Math.min(offset + itemCount, total)} / {total}
-        </span>
-        <div className="cf-pager">
-          <button
-            type="button"
-            className="cf-btn cf-btn--ghost cf-btn--xs"
-            disabled={offset === 0}
-            onClick={() => onOffsetChange(Math.max(0, offset - pageSize))}
-          >
-            Prev
-          </button>
-          <button
-            type="button"
-            className="cf-btn cf-btn--ghost cf-btn--xs"
-            disabled={offset + pageSize >= total}
-            onClick={() => onOffsetChange(offset + pageSize)}
-          >
-            Next
-          </button>
+        <div className="cf-list-footer__summary">
+          <span className="cf-tabular">
+            {itemCount ? offset + 1 : 0}–{itemCount ? Math.min(offset + itemCount, total) : 0} / {total}
+          </span>
+          <label className="cf-page-size">
+            <span>Rows</span>
+            <select
+              className="cf-input cf-input--xs"
+              aria-label="Rows per page"
+              value={pageSize}
+              onChange={e => onPageSizeChange(Number(e.target.value))}
+            >
+              {PAGE_SIZE_OPTIONS.map(size => <option key={size} value={size}>{size}</option>)}
+            </select>
+          </label>
         </div>
+        {total > pageSize && (
+          <nav className="cf-pager" aria-label="Flow pages">
+            {paginationSlots(Math.ceil(total / pageSize), Math.floor(offset / pageSize) + 1).map(slot =>
+              typeof slot === "number" ? (
+                <button
+                  key={slot}
+                  type="button"
+                  className={`cf-page-number ${slot === Math.floor(offset / pageSize) + 1 ? "is-current" : ""}`}
+                  aria-label={`Page ${slot}`}
+                  aria-current={slot === Math.floor(offset / pageSize) + 1 ? "page" : undefined}
+                  onClick={() => onOffsetChange((slot - 1) * pageSize)}
+                >{slot}</button>
+              ) : <span key={`gap-${slot.gapAfter}`} className="cf-page-gap" aria-hidden="true">…</span>,
+            )}
+          </nav>
+        )}
       </footer>
     </div>
   );

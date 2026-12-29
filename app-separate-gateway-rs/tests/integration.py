@@ -79,7 +79,7 @@ def data(*args, status=200, **kwargs):
     return json.loads(body) if body else None
 
 @contextlib.contextmanager
-def server(tmp,db,port,extra=(),password=None,tls=False,environment=None):
+def server(tmp,db,port,extra=(),password=None,tls=False,environment=None,ready_path="/"):
     # Run away from the checkout. Static files must be embedded.
     env=dict(os.environ)
     env.pop("LLMV_ADMIN_PASSWORD",None)
@@ -93,7 +93,7 @@ def server(tmp,db,port,extra=(),password=None,tls=False,environment=None):
             for _ in range(100):
                 if p.poll() is not None: raise AssertionError(log.read_text())
                 try:
-                    if request(port,"/","GET",tls=tls)[0]==200: break
+                    if request(port,ready_path,"GET",tls=tls)[0]==200: break
                 except (OSError,http.client.HTTPException): pass
                 time.sleep(0.1)
             else: raise AssertionError("server failed to start: "+log.read_text())
@@ -114,8 +114,9 @@ def main():
             with server(tmp,db,port,password=PASSWORD):
                 status,headers,html=request(port,"/")
                 assert status==200 and b"LLM Better View" in html
-                js=re.search(rb'src="(/assets/[^"]+\.js)"',html)
-                assert js and request(port,js.group(1).decode())[0]==200
+                js=re.search(rb'src="((?:\./|/)assets/[^"]+\.js)"',html)
+                assert js and request(port,urllib.parse.urljoin("/",js.group(1).decode()))[0]==200
+                assert b'name="llmv-base-path" content=""' in html and b'<base href="/"' in html
                 assert request(port,"/_admin/flows")[0]==401
                 assert request(port,"/_admin/login","POST",{"password":"wrong"})[0]==401
                 status,headers,_=request(port,"/_admin/login","POST",{"password":PASSWORD})
@@ -554,6 +555,78 @@ def test_default_database():
             assert (Path(tmp)/"llm-better-view-gateway-flows.sqlite").is_file()
     print("PASS new default DB path, legacy reuse in-place, new path precedence and explicit --db")
 
+def test_service_base_path():
+    with tempfile.TemporaryDirectory(prefix="llmv-base-path-") as tmp:
+        db=Path(tmp)/"flows.sqlite"
+        port=free_port()
+        mount="/gateway/v2"
+        admin=mount+"/_admin"
+        upstream=http.server.ThreadingHTTPServer(("127.0.0.1",0),Mock)
+        threading.Thread(target=upstream.serve_forever,daemon=True).start()
+        try:
+            # Trailing slash normalizes away in the runtime base path and cookie scope.
+            with server(tmp,db,port,extra=("--base-path",mount+"/"),password=PASSWORD,ready_path=mount+"/"):
+                status,headers,html=request(port,mount+"/")
+                assert status==200
+                assert b'name="llmv-base-path" content="/gateway/v2"' in html
+                assert b'<base href="/gateway/v2/"' in html
+                assert "base-uri 'self'" in headers["content-security-policy"].lower()
+                for path in ("/","/_admin/session","/settings","/assets/missing.js",mount+"evil/",mount+"/_admin/no-such"):
+                    assert request(port,path)[0]==404,path
+                status,headers,_=request(port,mount+"?view=all")
+                assert status==308 and headers.get("location")==mount+"/?view=all"
+                assert request(port,mount,"POST",{})[0]==404
+                js=re.search(rb'src="(\./assets/[^"]+\.js)"',html)
+                css=re.search(rb'href="(\./assets/[^"]+\.css)"',html)
+                assert js and css
+                for asset in (js.group(1),css.group(1),b"./favicon.png",b"./icons/openai.svg"):
+                    path=urllib.parse.urljoin(mount+"/",asset.decode())
+                    assert request(port,path)[0]==200,path
+                    assert request(port,path.removeprefix(mount))[0]==404,path
+                assert request(port,admin+"/info")[0]==401
+                status,headers,_=request(port,admin+"/login","POST",{"password":PASSWORD})
+                assert status==200
+                cookie=headers.get("set-cookie")
+                assert cookie and f"Path={admin};" in cookie and "HttpOnly" in cookie
+                cookie=cookie.split(";",1)[0]
+                info=data(port,admin+"/info",cookie=cookie)
+                assert info["base_path"]==mount and info["listen"]==f"http://127.0.0.1:{port}{mount}"
+                assert request(port,admin+"/session/refresh","POST",{},cookie)[0]==200
+                route={"name":"mounted","upstream":f"http://127.0.0.1:{upstream.server_port}/upstream","enabled":True}
+                assert request(port,admin+"/routes","PUT",route,cookie,{"Origin":"https://evil.test"})[0]==403
+                assert request(port,admin+"/routes","PUT",route,cookie)[0]==204
+                body={"model":"fixture","messages":[]}
+                assert data(port,mount+"/proxy/mounted/v1/chat/completions?key=a%2Fb","POST",body,status=201)["ok"]
+                assert seen[-1][0]=="/upstream/v1/chat/completions?key=a%2Fb"
+                assert request(port,"/proxy/mounted/v1/chat/completions","POST",body)[0]==404
+                settings=data(port,admin+"/settings",cookie=cookie)
+                assert request(port,admin+"/settings","PUT",{**settings,"proxy_prefix":"/relay/llm"},cookie)[0]==200
+                assert request(port,mount+"/proxy/mounted/v1/chat/completions","POST",body)[0]==404
+                assert data(port,mount+"/relay/llm/mounted/v1/chat/completions?key=a%2Fb","POST",body,status=201)["ok"]
+                assert seen[-1][0]=="/upstream/v1/chat/completions?key=a%2Fb"
+                flow=data(port,admin+"/flows",cookie=cookie)["items"][0]["id"]
+                for path in (mount+"/settings",mount+"/flows",mount+"/flows/"+flow+"/http/headers"):
+                    status,_,body=request(port,path)
+                    assert status==200 and body==html,path
+                    assert request(port,path,"HEAD")[0]==200
+                status,headers,_=request(port,admin+"/logout","POST",{},cookie)
+                assert status==200 and f"Path={admin};" in headers.get("set-cookie","")
+                assert request(port,admin+"/flows",cookie=cookie)[0]==401
+            with server(tmp,db,port,extra=("--base-path","/")):
+                status,headers,_=request(port,"/_admin/login","POST",{"password":PASSWORD})
+                assert status==200 and "Path=/_admin;" in headers.get("set-cookie","")
+                cookie=headers["set-cookie"].split(";",1)[0]
+                assert data(port,"/_admin/info",cookie=cookie)["base_path"]==""
+                assert data(port,"/relay/llm/mounted/v1/chat/completions","POST",{"model":"fixture"},status=201)["ok"]
+                assert request(port,mount+"/_admin/session")[0]==404
+            for invalid in ("", "gateway", "//", "/foo//bar", "/a/../b", "/a/./b", "/a%2fb", "/a?x", "/a#x", "/a;unsafe", "/a\\b", '/a"b'):
+                p=subprocess.run([BIN,"--base-path",invalid,"--db",str(Path(tmp)/"invalid.sqlite")],capture_output=True,timeout=3)
+                assert p.returncode!=0 and b"Base path must be" in p.stderr,(invalid,p.stderr)
+            assert not (Path(tmp)/"invalid.sqlite").exists()
+        finally:
+            upstream.shutdown();upstream.server_close()
+    print("PASS service mount path, relative assets, SPA deep links, redirects, cookie scope, dynamic proxy prefix and restart at root")
+
 if __name__ == "__main__":
     main()
     test_default_database()
@@ -561,5 +634,6 @@ if __name__ == "__main__":
     test_host_icons()
     test_message_count()
     test_proxy_prefix_and_spa()
+    test_service_base_path()
     from relay_compat import run as verify_relays
     verify_relays(server, free_port, request, data)

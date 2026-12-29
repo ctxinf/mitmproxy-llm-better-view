@@ -159,8 +159,10 @@ def run():
                     count_badge = page.locator(".cf-client-badge.cf-flow-row__message-count").first
                     expect(count_badge).to_have_text("12")
                     assert count_badge.evaluate("""badge => {
-                      const a=getComputedStyle(badge), b=getComputedStyle(document.querySelector('.cf-client-badge[title="Client: fixture-cli"]'));
-                      return ["border","borderRadius","backgroundColor","fontSize","fontWeight","height"].every(key=>a[key]===b[key]);
+                      const a=getComputedStyle(badge), b=getComputedStyle(document.querySelector('.cf-summary-field'));
+                      const value=getComputedStyle(document.querySelector('.cf-summary-field__value'));
+                      return a.borderColor===b.borderColor && a.backgroundColor===b.backgroundColor &&
+                        a.color===value.color;
                     }""")
                 box.evaluate("(el) => el.scrollIntoView({block: 'center'})", timeout=5000)
                 expect(nav).to_be_visible()

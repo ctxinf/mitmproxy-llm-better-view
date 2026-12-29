@@ -1,4 +1,5 @@
 import { HOST_ICON_CATALOG } from "./hostIconCatalog";
+import { servicePath } from "./basePath";
 import type { Route } from "./types";
 
 export type HostIcon = { kind: "builtin"; id: string } | { kind: "upload"; mime: string; data: string };
@@ -43,7 +44,7 @@ export function iconForHost(icons: HostIcons, host: string): HostIcon | undefine
 
 export function hostIconSrc(icon: HostIcon | null | undefined): string | undefined {
   if (!icon) return undefined;
-  if (icon.kind === "builtin") return catalog.has(icon.id) ? `/icons/host-icons/${icon.id}.svg` : undefined;
+  if (icon.kind === "builtin") return catalog.has(icon.id) ? servicePath(`/icons/host-icons/${icon.id}.svg`) : undefined;
   if (icon.kind === "upload" && imageMimes.has(icon.mime) && icon.data.length <= 4 * Math.ceil(MAX_ICON_BYTES / 3) &&
     /^[A-Za-z0-9+/]+={0,2}$/.test(icon.data)) return `data:${icon.mime};base64,${icon.data}`;
   return undefined;

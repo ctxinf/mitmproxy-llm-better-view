@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useTheme, type ThemeMode } from "../theme";
+import { servicePath } from "../basePath";
 
 function ThemeIcon({ mode }: { mode: ThemeMode }) {
   if (mode === "light") {
@@ -86,7 +87,7 @@ export function TopToolbar({
     <header className="cf-toolbar">
       <div className="cf-toolbar__left">
         <a
-          href="/"
+          href={servicePath("/")}
           className="cf-brand-btn"
           style={{ textDecoration: "none" }}
           title="Home"
@@ -100,7 +101,7 @@ export function TopToolbar({
           {showBrand ? (
             <>
               <img
-                src={listCollapsed ? "/favicon.png" : "/logo.png"}
+                src={servicePath(listCollapsed ? "/favicon.png" : "/logo.png")}
                 alt=""
                 className="cf-brand-logo"
               />
@@ -160,7 +161,7 @@ export function TopToolbar({
             </button>
 
             <a
-              href="/settings#settings-routes"
+              href={servicePath("/settings#settings-routes")}
               className="cf-routes-pill cf-tabular"
               title="Configure reverse proxy routes"
               style={{ textDecoration: "none" }}
@@ -216,7 +217,7 @@ export function TopToolbar({
         </div>
 
         <a
-          href={page === "settings" ? "/" : "/settings"}
+          href={servicePath(page === "settings" ? "/" : "/settings")}
           className={`cf-icon-btn ${page === "settings" ? "is-active" : ""}`}
           title={page === "settings" ? "Back to traffic" : "Settings"}
           aria-label={page === "settings" ? "Back to traffic" : "Settings"}

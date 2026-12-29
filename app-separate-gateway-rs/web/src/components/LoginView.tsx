@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { api } from "../api";
+import { servicePath } from "../basePath";
 
 export function LoginView({
   needsSetup = false,
@@ -48,7 +49,7 @@ export function LoginView({
       <div className="cf-login-card">
         <div className="cf-login-brand">
           <img
-            src="/logo.png"
+            src={servicePath("/logo.png")}
             alt="LLM Better View"
             className="cf-brand-logo cf-brand-logo--lg"
           />

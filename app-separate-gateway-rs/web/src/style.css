@@ -1190,6 +1190,7 @@ select:focus-visible {
 /* Draggable Display Customizer (Line 1 / Line 2) */
 
 .cf-drop-zone {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1231,6 +1232,7 @@ select:focus-visible {
 }
 
 .cf-drag-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1248,6 +1250,29 @@ select:focus-visible {
 
 .cf-drag-row.is-dragging {
   opacity: 0.45;
+}
+
+/* Indicators do not take up layout space: moving the pointer across the line
+   cannot shift rows away from the drop target. */
+.cf-drag-row.is-insert-before::before,
+.cf-drop-zone.is-insert-end::after {
+  position: absolute;
+  content: "";
+  height: 2px;
+  border-radius: 1px;
+  background: var(--cf-accent);
+  pointer-events: none;
+  z-index: 1;
+}
+.cf-drag-row.is-insert-before::before {
+  top: -2px;
+  left: 0;
+  right: 0;
+}
+.cf-drop-zone.is-insert-end::after {
+  bottom: 2px;
+  left: 3px;
+  right: 3px;
 }
 
 .cf-drag-handle {
@@ -1419,6 +1444,10 @@ select:focus-visible {
   border-radius: 3px;
 }
 
+.cf-client-icon--empty {
+  background: transparent;
+}
+
 .cf-client-icon img {
   display: block;
   width: 15px;
@@ -1426,7 +1455,7 @@ select:focus-visible {
   object-fit: contain;
 }
 
-[data-theme="dark"] .cf-client-icon {
+[data-theme="dark"] .cf-client-icon:not(.cf-client-icon--empty) {
   background: #fff;
 }
 
@@ -1487,6 +1516,9 @@ select:focus-visible {
 }
 
 .cf-flow-row__message-count {
+  border-color: var(--cf-border);
+  background: var(--cf-surface);
+  color: var(--cf-text);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1553,16 +1585,64 @@ select:focus-visible {
   border-top: 1px solid var(--cf-border);
   background: var(--cf-surface-subtle);
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
   font-size: 11.5px;
   color: var(--cf-text-muted);
   flex-shrink: 0;
 }
 
-.cf-pager {
+.cf-list-footer__summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.cf-page-size {
   display: inline-flex;
+  align-items: center;
   gap: 4px;
+}
+
+.cf-page-size select {
+  width: auto;
+}
+
+.cf-pager {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 2px;
+}
+
+.cf-page-number {
+  border: 1px solid transparent;
+  border-radius: var(--cf-radius-sm);
+  background: transparent;
+  color: var(--cf-text-secondary);
+  min-width: 23px;
+  min-height: 22px;
+  padding: 1px 3px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cf-page-number:hover {
+  background: var(--cf-surface-hover);
+}
+
+.cf-page-number.is-current {
+  background: var(--cf-accent-soft);
+  border-color: var(--cf-accent);
+  color: var(--cf-accent-text);
+  font-weight: 600;
+}
+
+.cf-page-gap {
+  padding: 0 2px;
 }
 
 /* ==========================================================================
@@ -4116,3 +4196,54 @@ a.dt-subtab { text-decoration: none; }
 
 .cf-provider-icon--custom[data-brand="openrouter"],
 .cf-host-icon-preview[data-brand="openrouter"] { background: #202124; }
+
+/* Request summary chip visibility settings (shared chips retain inspector styles). */
+.cf-summary-settings-dialog {
+  width: min(560px, 94vw);
+  max-height: 90vh;
+  overflow: auto;
+  padding: 0;
+  color: var(--cf-text);
+}
+.cf-summary-settings-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.45);
+}
+.cf-summary-settings-body {
+  padding: 12px 14px;
+  gap: 12px;
+}
+.cf-summary-settings-body p { margin: 0; }
+.cf-summary-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px 14px;
+}
+.cf-summary-settings-option {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: var(--cf-radius-md);
+  cursor: pointer;
+}
+.cf-summary-settings-option:hover { background: var(--cf-surface-hover); }
+.cf-summary-settings-option:focus-within {
+  outline: 2px solid var(--cf-border-strong);
+  outline-offset: 1px;
+}
+.cf-summary-settings-option .cf-summary-key { margin-left: 0; }
+.cf-summary-settings-option input[type="checkbox"] {
+  flex-shrink: 0;
+  margin: 0;
+  cursor: pointer;
+}
+.cf-summary-settings-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+@media (max-width: 520px) {
+  .cf-summary-settings-grid { grid-template-columns: minmax(0, 1fr); }
+}

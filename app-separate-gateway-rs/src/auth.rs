@@ -116,7 +116,8 @@ pub fn check_mutation(headers: &HeaderMap) -> ApiResult<()> {
 }
 fn cookie(app: &App, value: &str, max_age: i64) -> String {
     format!(
-        "llmv_session={value}; Path=/_admin; HttpOnly; SameSite=Strict; Max-Age={max_age}{}",
+        "llmv_session={value}; Path={}/_admin; HttpOnly; SameSite=Strict; Max-Age={max_age}{}",
+        app.base_path,
         if app.secure_cookie { "; Secure" } else { "" }
     )
 }

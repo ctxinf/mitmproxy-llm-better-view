@@ -78,9 +78,12 @@ test("rendered flow rows show Method and Path independently and on assigned line
       from: "", onFromChange: noop, to: "", onToChange: noop, hasAnyFilter: false,
       onClearFilters: noop, groupMode: "none", onGroupModeChange: noop, gapMinutes: 30,
       displayLayout, onDisplayLayoutChange: noop, onResetDisplay: noop, collapsed: false,
-      onToggleCollapsed: noop, width: 400, routeMap, proxyPrefix: "/gateway", onSelect: noop, onOffsetChange: noop,
+      onToggleCollapsed: noop, width: 400, routeMap, proxyPrefix: "/gateway", onSelect: noop, onOffsetChange: noop, onPageSizeChange: noop,
     }));
   }
+  assert.match(markup(true, false), /class="cf-client-icon cf-client-icon--empty" aria-hidden="true"/);
+  assert.doesNotMatch(markup(true, false), /aria-label="Flow pages"/);
+  assert.match(markup(true, false), /aria-label="Rows per page"/);
   assert.match(markup(true, false), /class="cf-method"[^>]*>POST<\/span>/);
   assert.doesNotMatch(markup(true, false), /class="cf-flow-row__path"/);
   assert.doesNotMatch(markup(false, true), /class="cf-method"/);
