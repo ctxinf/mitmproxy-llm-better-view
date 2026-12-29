@@ -7,6 +7,26 @@
 
 <a href="../README.md">English README</a>
 
+> [!TIP]
+> **现在有一个独立的 Gateway 服务**，不需要安装 mitmproxy 或浏览器脚本。
+
+<details>
+<summary>独立 Gateway：一键安装与界面预览</summary>
+
+把客户端的 API 地址指向本地 HTTP(S) 反代，即可在网页中查看请求和响应。单个 Rust 可执行文件内置界面，流量保存在 SQLite，重启后仍可查看。
+
+GNU/Linux（x86_64、ARM64）或 macOS（Apple Silicon）一键安装：
+
+```bash
+curl -fsSL https://github.com/ctxinf/mitmproxy-llm-better-view/releases/download/rust-service-v0.2.0/install.sh | bash
+```
+
+运行 `~/.local/bin/llm-better-view`，打开 <http://127.0.0.1:9090>。路由配置、Docker 用法和 Windows 下载见 [Gateway 指南](../app-separate-gateway-rs/README.md)。
+
+![独立 Gateway 中的 LLM 示例流量](./gateway-preview.png)
+
+</details>
+
 <details>
   <summary>截图</summary>
 
