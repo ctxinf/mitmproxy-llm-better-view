@@ -51,7 +51,7 @@ docker compose up -d
 
 在 **Settings → Reverse Proxy** 中自定义路由名（如 `my-route`）和上游地址（如 `https://api.example.com/base`）。
 
-客户端 Base URL：`http://127.0.0.1:9090/proxy/my-route`。
+客户端 Base URL：`http://127.0.0.1:9090/proxy/my-route`。`/proxy` 前缀可在 Settings 中修改。
 
 路由名决定上游，剩余路径和查询参数追加到上游地址：
 

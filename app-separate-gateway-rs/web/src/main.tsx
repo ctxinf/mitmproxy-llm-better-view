@@ -4,7 +4,7 @@ import "./theme";
 import "./style.css";
 import { api, ApiError } from "./api";
 import { groupFlows } from "./grouping";
-import { notify, useLocalStorageState } from "./hooks";
+import { copyText, notify, useLocalStorageState } from "./hooks";
 import {
   DEFAULT_DISPLAY_LAYOUT,
   type Detail,
@@ -25,6 +25,9 @@ import { ToastContainer } from "./components/ToastContainer";
 import { TopToolbar } from "./components/TopToolbar";
 import { VersionBadge } from "./components/VersionBadge";
 
+import { flowHref, readLocation } from "./navigation";
+import { migrateDisplayLayout } from "./displayLayout";
+
 const PAGE_SIZE = 100;
 const EMPTY_FACETS: Facets = { hosts: [], models: [], keys: [], standards: [] };
 const MIN_SPLIT_WIDTH = 240;
@@ -33,8 +36,19 @@ const MAX_SPLIT_RATIO = 0.65;
 function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [bootError, setBootError] = useState("");
-  const [page, setPage] = useState<"flows" | "settings">("flows");
-  const [settingsTarget, setSettingsTarget] = useState<string | null>(null);
+  const [location, setLocation] = useState(() => readLocation(window.location));
+  const { page, selectedId, tab } = location;
+  const navigate = useCallback((path: string) => {
+    if (window.location.pathname + window.location.hash !== path) window.history.pushState(null, "", path);
+    setLocation(readLocation(window.location));
+  }, []);
+  useEffect(() => {
+    const update = () => setLocation(readLocation(window.location));
+    window.addEventListener("popstate", update);
+    return () => window.removeEventListener("popstate", update);
+  }, []);
+  const [settingsTarget, setSettingsTarget] = useState<string | null>(location.routesTarget);
+  useEffect(() => setSettingsTarget(location.routesTarget), [location]);
   const [live, setLive] = useState(true);
   const [pollSeconds, setPollSeconds] = useLocalStorageState<number>("llmv:v2:pollSeconds", 5);
 
@@ -42,7 +56,10 @@ function App() {
   const [facets, setFacets] = useState<Facets>(EMPTY_FACETS);
   const [routes, setRoutes] = useState<Route[]>([]);
   const [detail, setDetail] = useState<Detail | null>(null);
-  const [selectedId, setSelectedId] = useState("");
+  const [detailError, setDetailError] = useState<{id:string; message:string} | null>(null);
+  const [globalCount, setGlobalCount] = useState<number | null>(null);
+  const [proxyPrefix, setProxyPrefix] = useState("/proxy");
+  const [showBrand, setShowBrand] = useLocalStorageState("llmv:showBrand", true);
   const [error, setError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
 
@@ -56,10 +73,11 @@ function App() {
   const [gapMinutes, setGapMinutes] = useState(30);
 
   const [groupMode, setGroupMode] = useLocalStorageState<GroupMode>("llmv:v2:groupMode", "none");
-  const [displayLayout, setDisplayLayout] = useLocalStorageState<DisplayLayout>(
+  const [savedDisplayLayout, setDisplayLayout] = useLocalStorageState<DisplayLayout>(
     "llmv:v7:displayLayout",
     DEFAULT_DISPLAY_LAYOUT,
   );
+  const displayLayout = useMemo(() => migrateDisplayLayout(savedDisplayLayout), [savedDisplayLayout]);
   const [showFloatNav, setShowFloatNav] = useLocalStorageState<boolean>("llmv:showFloatNav", true);
   const [listCollapsed, setListCollapsed] = useLocalStorageState("llmv:listCollapsed", false);
   const [splitWidth, setSplitWidth] = useLocalStorageState("llmv:splitWidth", 360);
@@ -85,7 +103,7 @@ function App() {
 
   const handleLogout = async () => {
     await api("/logout", { method: "POST" });
-    setPage("flows");
+    navigate("/");
     refreshSession();
   };
 
@@ -128,6 +146,8 @@ function App() {
       ]);
       setData(flows);
       setFacets(fs);
+      setGlobalCount(fs.standards.reduce((n, [, count]) => n + count, 0));
+      setProxyPrefix(settings.proxy_prefix);
       setGapMinutes(settings.gap_minutes);
       setRoutes(routeList);
       setError("");
@@ -151,6 +171,7 @@ function App() {
 
   useEffect(() => {
     if (!session?.authenticated || !selectedId) return;
+    setDetailError(null);
     let disposed = false;
     let busy = false;
     const loadDetail = async () => {
@@ -158,9 +179,12 @@ function App() {
       busy = true;
       try {
         const result = await api<Detail>(`/flows/${selectedId}`);
-        if (!disposed) setDetail(result);
+        if (!disposed) { setDetail(result); setDetailError(null); }
       } catch (err) {
-        if (!disposed) reportError(err);
+        if (!disposed) {
+          if (err instanceof ApiError && err.status === 401) reportError(err);
+          else setDetailError({id: selectedId, message: err instanceof ApiError && err.status === 404 ? "This request no longer exists." : String(err)});
+        }
       } finally {
         busy = false;
       }
@@ -237,7 +261,7 @@ function App() {
       await api(`/flows/${id}`, { method: "DELETE" });
       notify("Flow deleted");
       if (selectedId === id) {
-        setSelectedId("");
+        navigate("/");
         setDetail(null);
       }
       loadFlows();
@@ -268,13 +292,14 @@ function App() {
     <div className="cf-app">
       <TopToolbar
         page={page}
+        showBrand={showBrand}
         onPageChange={(next) => {
           setSettingsTarget(null);
-          setPage(next);
+          navigate(next === "settings" ? "/settings" : "/");
         }}
         onOpenRoutes={() => {
           setSettingsTarget("settings-routes");
-          setPage("settings");
+          navigate("/settings#settings-routes");
         }}
         listCollapsed={listCollapsed}
         refreshing={refreshing}
@@ -296,6 +321,7 @@ function App() {
           <div className="cf-split" ref={splitRef}>
             <FlowListPane
               groups={groups}
+              proxyPrefix={proxyPrefix}
               total={data.total}
               offset={offset}
               pageSize={PAGE_SIZE}
@@ -327,8 +353,7 @@ function App() {
               width={splitWidth}
               routeMap={routeMap}
               onSelect={(id) => {
-                setSelectedId(id);
-                setDetail(null);
+                navigate(flowHref(id));
               }}
               onOffsetChange={setOffset}
             />
@@ -359,21 +384,46 @@ function App() {
             )}
 
             <div className="cf-detail-pane">
-              {detail ? (
+              {detail && detail.id === selectedId && detailError?.id !== selectedId ? (
                 <FlowInspector
                   key={detail.id}
                   flow={detail}
+                  activeTab={tab}
+                  httpSubTab={location.httpSubTab}
+                  onTabChange={(next, subTab) => navigate(flowHref(selectedId, next, subTab))}
+                  proxyPrefix={proxyPrefix}
                   routeMap={routeMap}
                   showFloatNav={showFloatNav}
                   onDelete={handleDelete}
                 />
+              ) : !selectedId && globalCount === 0 ? (
+                <section className="cf-empty cf-empty--pane">
+                  {routes.length ? <>
+                    <h2>Routes</h2>
+                    <table className="cf-empty-routes">
+                      <thead><tr><th>Gateway base URL</th><th>Upstream</th><th>Status</th></tr></thead>
+                      <tbody>{routes.map(route => {
+                        const url = `${window.location.origin}${proxyPrefix}/${route.name}`;
+                        return <tr key={route.name}>
+                          <td><button type="button" className="cf-empty-route-url" title="Copy base URL"
+                            onClick={() => copyText(url, "Base URL copied")}><code>{url}</code></button></td>
+                          <td><code>{route.upstream}</code></td>
+                          <td>{route.enabled ? "Enabled" : "Disabled"}</td>
+                        </tr>;
+                      })}</tbody>
+                    </table>
+                  </> : <>
+                    <h2>No routes yet</h2>
+                    <a href="/settings#settings-routes" onClick={e => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) { e.preventDefault(); navigate("/settings#settings-routes"); } }}>Configure your first route</a>
+                  </>}
+                </section>
               ) : (
                 <div className="cf-empty cf-empty--pane">
                   <p className="cf-empty__title">
-                    {selectedId ? "Loading trace…" : "Select a request"}
+                    {detailError?.id === selectedId ? "Request unavailable" : selectedId ? "Loading trace…" : "Select a request"}
                   </p>
                   <p className="cf-empty__desc">
-                    {selectedId
+                    {detailError?.id === selectedId ? detailError.message : selectedId
                       ? "Fetching captured request and response payloads."
                       : "Choose any flow from the list to inspect prompts, tool calls, reasoning, token usage, and HTTP details."}
                   </p>
@@ -384,6 +434,8 @@ function App() {
         </main>
       ) : (
         <SettingsView
+          showBrand={showBrand}
+          onShowBrandChange={setShowBrand}
           authEnabled={session.auth_enabled}
           pollSeconds={pollSeconds}
           onPollSecondsChange={setPollSeconds}

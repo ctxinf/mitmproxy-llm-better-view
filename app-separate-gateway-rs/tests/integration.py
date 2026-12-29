@@ -226,6 +226,82 @@ def main():
         finally:
             upstream.shutdown();upstream.server_close()
 
+def test_proxy_prefix_and_spa():
+    class Echo(http.server.BaseHTTPRequestHandler):
+        def log_message(self,*args): pass
+        def echo(self):
+            payload=self.rfile.read(int(self.headers.get("Content-Length",0)))
+            response=json.dumps({"method":self.command,"path":self.path,"body":payload.decode()}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type","application/json")
+            self.send_header("Content-Length",str(len(response)))
+            self.end_headers()
+            if self.command!="HEAD": self.wfile.write(response)
+        do_GET=do_POST=do_PUT=do_PATCH=do_DELETE=do_OPTIONS=do_HEAD=echo
+    with tempfile.TemporaryDirectory(prefix="llmv-prefix-") as tmp:
+        db=Path(tmp)/"flows.sqlite"
+        port=free_port()
+        upstream=http.server.ThreadingHTTPServer(("127.0.0.1",0),Echo)
+        threading.Thread(target=upstream.serve_forever,daemon=True).start()
+        try:
+            # Simulate old persisted JSON lacking proxy_prefix to ensure upgrades
+            # retain /proxy without modifying the existing database.
+            with server(tmp,db,port,password=PASSWORD):
+                pass
+            with sqlite3.connect(db) as conn:
+                config=json.loads(conn.execute("SELECT v FROM kv WHERE k='settings'").fetchone()[0])
+                config.pop("proxy_prefix",None)
+                conn.execute("UPDATE kv SET v=? WHERE k='settings'",(json.dumps(config),))
+            with server(tmp,db,port):
+                status,headers,_=request(port,"/_admin/login","POST",{"password":PASSWORD})
+                assert status==200
+                cookie=(headers.get("set-cookie") or headers.get("Set-Cookie")).split(";",1)[0]
+                initial=data(port,"/_admin/settings",cookie=cookie)
+                assert initial["proxy_prefix"]=="/proxy"
+                timestamp=data(port,"/_admin/session")["server"]["build_time"]
+                assert isinstance(timestamp,int) and 1_000_000_000_000 < timestamp < 10_000_000_000_000
+                info=data(port,"/_admin/info",cookie=cookie)
+                assert info["server"]["build_time"]==timestamp
+                route={"name":"echo","upstream":f"http://127.0.0.1:{upstream.server_port}/base","enabled":True}
+                assert request(port,"/_admin/routes","PUT",route,cookie)[0]==204
+                assert data(port,"/proxy/echo/test")["path"]=="/base/test"
+                for invalid in ("","/","proxy","/a/","/a//b","/a/..","/a%2fb","/_admin/foo","/api","/assets","/icons","/settings","/flows/x"):
+                    payload={**initial,"proxy_prefix":invalid}
+                    assert request(port,"/_admin/settings","PUT",payload,cookie)[0]==400,invalid
+                    assert data(port,"/_admin/settings",cookie=cookie)["proxy_prefix"]=="/proxy"
+                changed={**initial,"proxy_prefix":"/custom/llm_v2"}
+                assert request(port,"/_admin/settings","PUT",changed)[0]==401
+                assert request(port,"/_admin/settings","PUT",changed,cookie,{"Origin":"https://untrusted.test"})[0]==403
+                assert request(port,"/_admin/settings","PUT",changed,cookie)[0]==200
+                endpoint="/custom/llm_v2/echo/model%2Fpart?key=a%2Fb&alt=sse"
+                assert request(port,"/proxy/echo/test","POST",{})[0]==404
+                assert request(port,"/custom/llm_v2evil/echo/test")[0]==404
+                assert request(port,"/custom/llm_v2/unknown/test")[0]==404
+                for method in ("GET","POST","PUT","PATCH","DELETE","OPTIONS","HEAD"):
+                    result=request(port,endpoint,method,{"hello":"world"} if method in ("POST","PUT","PATCH") else None)
+                    assert result[0]==200,(method,result)
+                    if method!="HEAD":
+                        echoed=json.loads(result[2])
+                        assert echoed["method"]==method and echoed["path"]=="/base/model%2Fpart?key=a%2Fb&alt=sse"
+                flow_id=data(port,"/_admin/flows",cookie=cookie)["items"][0]["id"]
+                html=request(port,"/")[2]
+                for path in ["/settings","/flows","/flows/"+flow_id,*["/flows/"+flow_id+"/"+suffix for suffix in ("request","response","http","http/headers","http/request","http/response","http/timing")]]:
+                    status,headers,body=request(port,path)
+                    assert status==200 and body==html,path
+                    assert request(port,path,"HEAD")[0]==200
+                for path in ("/assets/missing.js","/icons/missing.svg","/foo.js","/_admin/no-such-api","/flows/"+flow_id+"/http/missing.js","/flows/"+flow_id+"/response/extra"):
+                    assert request(port,path)[0]==404,path
+                assert request(port,"/settings","POST",{})[0]==404
+                assert request(port,"/_admin/flows")[0]==401
+            with server(tmp,db,port):
+                status,headers,_=request(port,"/_admin/login","POST",{"password":PASSWORD})
+                cookie=(headers.get("set-cookie") or headers.get("Set-Cookie")).split(";",1)[0]
+                assert data(port,"/_admin/settings",cookie=cookie)["proxy_prefix"]=="/custom/llm_v2"
+                assert data(port,"/custom/llm_v2/echo/test")["path"]=="/base/test"
+        finally:
+            upstream.shutdown();upstream.server_close()
+    print("PASS configurable proxy prefix, auth/CSRF, all HTTP methods, path/query, persistence, build epoch and SPA deep links")
+
 def test_default_database():
     """Renaming the executable/default directory must not lose existing data."""
     with tempfile.TemporaryDirectory(prefix="llmv-db-path-") as tmp:
@@ -314,5 +390,6 @@ def test_default_database():
 if __name__ == "__main__":
     main()
     test_default_database()
+    test_proxy_prefix_and_spa()
     from relay_compat import run as verify_relays
     verify_relays(server, free_port, request, data)

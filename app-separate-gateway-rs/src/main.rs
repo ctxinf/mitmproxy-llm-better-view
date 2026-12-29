@@ -6,11 +6,12 @@ mod proxy;
 use anyhow::{Context, Result, bail};
 use auth::{ApiResult, Error, bad, check_mutation, hash_password, random_token, require};
 use axum::{
+    body::HttpBody,
     Json, Router,
-    extract::{DefaultBodyLimit, Path, Query, State},
-    http::{HeaderMap, StatusCode, header},
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
+    http::{HeaderMap, Method, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{any, delete, get, post},
+    routing::{delete, get, post},
 };
 use clap::Parser;
 use db::{Db, Filter, Route, Settings};
@@ -247,10 +248,7 @@ async fn main() -> Result<()> {
         ));
     let router = Router::new()
         .nest("/_admin", admin)
-        .route("/proxy/{name}", any(proxy::at_root))
-        .route("/proxy/{name}/{*path}", any(proxy::with_path))
-        .route("/", get(index))
-        .route("/{*path}", get(asset))
+        .fallback(dispatch)
         .with_state(app);
     println!("LLM Better View Gateway listening on {listen}");
     println!("Database: {}", db_path.display());
@@ -276,11 +274,51 @@ async fn main() -> Result<()> {
     }
     Ok(())
 }
-async fn index() -> Response {
-    serve_asset("index.html")
-}
-async fn asset(Path(path): Path<String>) -> Response {
-    serve_asset(&path)
+// Dispatch only the configured prefix, using the same settings snapshot for
+// matching and forwarding. The reserved admin router is always more specific.
+async fn dispatch(State(app): State<App>, req: Request) -> ApiResult<Response> {
+    let path = req.uri().path();
+    // Never serve/forward an unmatched admin API path or its encoded variants.
+    if path == "/_admin" || path.starts_with("/_admin/") {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    }
+    let settings = app.db.settings().await?;
+    if let Some(rest) = path.strip_prefix(&settings.proxy_prefix)
+        .and_then(|suffix| suffix.strip_prefix('/'))
+    {
+        let name = rest.split('/').next().unwrap_or("");
+        if !name.is_empty() && name.len() <= 64
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            return proxy::proxy(app, name.to_owned(), settings, req).await;
+        }
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    }
+    if req.method() != Method::GET && req.method() != Method::HEAD {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    }
+    let is_head = req.method() == Method::HEAD;
+    let is_spa_path = matches!(path, "/" | "/settings" | "/settings/" | "/flows" | "/flows/")
+        || path.strip_prefix("/flows/").is_some_and(|rest| {
+            let mut parts = rest.split('/');
+            let valid_id = parts.next().is_some_and(|id| uuid::Uuid::parse_str(id).is_ok());
+            let valid_suffix = match parts.next() {
+                None | Some("request" | "response") => true,
+                Some("http") => matches!(parts.next(), None | Some("headers" | "request" | "response" | "timing")),
+                _ => false,
+            };
+            valid_id && valid_suffix && parts.next().is_none()
+        });
+    let asset = if is_spa_path { "index.html" } else { path.trim_start_matches('/') };
+    let mut response = serve_asset(asset);
+    if is_head {
+        // Fallback handlers do not receive axum's automatic GET/HEAD adaptation.
+        if let Some(length) = response.body().size_hint().exact() {
+            response.headers_mut().insert(header::CONTENT_LENGTH, header::HeaderValue::from(length));
+        }
+        *response.body_mut() = axum::body::Body::empty();
+    }
+    Ok(response)
 }
 fn serve_asset(path: &str) -> Response {
     if let Some(a) = Assets::get(path) {
@@ -349,6 +387,10 @@ async fn delete_route(
     a.db.delete_route(name).await?;
     Ok(StatusCode::NO_CONTENT)
 }
+pub(crate) fn build_time_ms() -> u64 {
+    env!("LLMV_BUILD_TIME").parse().expect("build.rs emits Unix milliseconds")
+}
+
 async fn settings(State(a): State<App>, h: HeaderMap) -> ApiResult<Json<Settings>> {
     require(&a, &h).await?;
     Ok(Json(a.db.settings().await?))
@@ -379,7 +421,7 @@ async fn system_info(State(a): State<App>, h: HeaderMap) -> ApiResult<Json<serde
         "server": {
             "version": env!("CARGO_PKG_VERSION"),
             "build_hash": env!("LLMV_BUILD_HASH"),
-            "build_time": env!("LLMV_BUILD_TIME"),
+            "build_time": build_time_ms(),
         },
         "listen": a.listen,
         "startup_args": a.startup_args,

@@ -51,7 +51,7 @@ Captured bodies may contain sensitive data; the database is not encrypted. Keep 
 
 In **Settings → Reverse Proxy**, choose a route name (e.g. `my-route`) and an upstream (e.g. `https://api.example.com/base`).
 
-Client base URL: `http://127.0.0.1:9090/proxy/my-route`.
+Client base URL: `http://127.0.0.1:9090/proxy/my-route`. The `/proxy` prefix can be changed in Settings.
 
 The route name selects the upstream. The remaining path and query are appended to the upstream URL:
 

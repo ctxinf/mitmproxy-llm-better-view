@@ -14,6 +14,7 @@ export type DisplayFieldId =
   | "host"
   | "model"
   | "key"
+  | "method"
   | "path"
   | "ago"
   | "preview";
@@ -25,7 +26,7 @@ export interface DisplayLayout {
 }
 
 export const DEFAULT_DISPLAY_LAYOUT: DisplayLayout = {
-  line1: ["time", "icon", "host", "client", "model", "key", "path", "ago"],
+  line1: ["time", "icon", "host", "client", "model", "key", "method", "path", "ago"],
   line2: ["preview"],
   enabled: {
     time: false,
@@ -34,6 +35,7 @@ export const DEFAULT_DISPLAY_LAYOUT: DisplayLayout = {
     host: true,
     model: true,
     key: false,
+    method: false,
     path: false,
     ago: true,
     preview: false,
@@ -87,6 +89,7 @@ export interface Settings {
   capture_bytes: number;
   max_request_bytes: number;
   gap_minutes: number;
+  proxy_prefix: string;
 }
 export interface Route {
   name: string;
@@ -96,7 +99,7 @@ export interface Route {
 export interface BuildInfo {
   version: string;
   build_hash: string;
-  build_time: string;
+  build_time: number;
 }
 export interface Session {
   auth_enabled: boolean;

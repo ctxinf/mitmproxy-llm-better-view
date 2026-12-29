@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useTheme, type ThemeMode } from "../theme";
 
 function ThemeIcon({ mode }: { mode: ThemeMode }) {
@@ -40,6 +40,7 @@ export function TopToolbar({
   onPageChange,
   onOpenRoutes,
   listCollapsed,
+  showBrand,
   refreshing,
   live,
   pollSeconds,
@@ -51,6 +52,7 @@ export function TopToolbar({
   onPageChange: (p: "flows" | "settings") => void;
   onOpenRoutes: () => void;
   listCollapsed: boolean;
+  showBrand: boolean;
   refreshing: boolean;
   live: boolean;
   pollSeconds: number;
@@ -83,24 +85,38 @@ export function TopToolbar({
   return (
     <header className="cf-toolbar">
       <div className="cf-toolbar__left">
-        <button
-          type="button"
+        <a
+          href="/"
           className="cf-brand-btn"
-          title="LLM Better View Gateway"
-          onClick={() => onPageChange("flows")}
+          style={{ textDecoration: "none" }}
+          title="Home"
+          aria-label="Home"
+          onClick={(e: ReactMouseEvent<HTMLAnchorElement>) => {
+            if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+            e.preventDefault();
+            onPageChange("flows");
+          }}
         >
-          <img
-            src={listCollapsed ? "/favicon.png" : "/logo.png"}
-            alt="LLM Better View"
-            className="cf-brand-logo"
-          />
-          {!listCollapsed && (
+          {showBrand ? (
             <>
-              <span className="cf-brand__title">LLM Better View</span>
-              <span className="cf-brand__tag">Gateway</span>
+              <img
+                src={listCollapsed ? "/favicon.png" : "/logo.png"}
+                alt=""
+                className="cf-brand-logo"
+              />
+              {!listCollapsed && (
+                <>
+                  <span className="cf-brand__title">LLM Better View</span>
+                  <span className="cf-brand__tag">Gateway</span>
+                </>
+              )}
             </>
+          ) : (
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M2 7.3 8 2l6 5.3v6.2H9.8V9.8H6.2v3.7H2V7.3Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+            </svg>
           )}
-        </button>
+        </a>
       </div>
 
       <div className="cf-toolbar__right">
@@ -143,14 +159,19 @@ export function TopToolbar({
               <span>{live ? "Live" : "Paused"}</span>
             </button>
 
-            <button
-              type="button"
+            <a
+              href="/settings#settings-routes"
               className="cf-routes-pill cf-tabular"
               title="Configure reverse proxy routes"
-              onClick={onOpenRoutes}
+              style={{ textDecoration: "none" }}
+              onClick={(e) => {
+                if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                e.preventDefault();
+                onOpenRoutes();
+              }}
             >
               {routeCount} Routes
-            </button>
+            </a>
           </>
         )}
 
@@ -194,13 +215,17 @@ export function TopToolbar({
           )}
         </div>
 
-        <button
-          type="button"
+        <a
+          href={page === "settings" ? "/" : "/settings"}
           className={`cf-icon-btn ${page === "settings" ? "is-active" : ""}`}
           title={page === "settings" ? "Back to traffic" : "Settings"}
-          aria-label="Settings"
-          aria-pressed={page === "settings"}
-          onClick={() => onPageChange(page === "settings" ? "flows" : "settings")}
+          aria-label={page === "settings" ? "Back to traffic" : "Settings"}
+          style={{ textDecoration: "none" }}
+          onClick={(e) => {
+            if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+            e.preventDefault();
+            onPageChange(page === "settings" ? "flows" : "settings");
+          }}
         >
           <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
             <path
@@ -211,7 +236,7 @@ export function TopToolbar({
             />
             <circle cx="8" cy="8" r="1.9" stroke="currentColor" strokeWidth="1.25" />
           </svg>
-        </button>
+        </a>
       </div>
     </header>
   );

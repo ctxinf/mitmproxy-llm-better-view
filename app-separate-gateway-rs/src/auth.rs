@@ -137,7 +137,7 @@ pub async fn session(
         "server": {
             "version": env!("CARGO_PKG_VERSION"),
             "build_hash": env!("LLMV_BUILD_HASH"),
-            "build_time": env!("LLMV_BUILD_TIME")
+            "build_time": crate::build_time_ms()
         }
     })))
 }

@@ -5,7 +5,7 @@ import type { Detail, Route, Standard } from "../types";
 import { labels } from "../types";
 import { buildRouteMapping, flowStatusClass } from "./FlowListPane";
 
-type HttpSubTab = "headers" | "request" | "response" | "timing";
+import { flowHref, type HttpSubTab } from "../navigation";
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -333,15 +333,17 @@ export function HttpDevToolsView({
   flow,
   effectiveStandard,
   routeMap,
-  sseEventCount,
+  sseEventCount, proxyPrefix, subTab, onSubTabChange,
 }: {
   flow: Detail;
   effectiveStandard: Standard;
   routeMap: Map<string, Route>;
   sseEventCount: number;
+  proxyPrefix: string;
+  subTab: HttpSubTab;
+  onSubTabChange: (tab: HttpSubTab) => void;
 }) {
-  const [subTab, setSubTab] = useState<HttpSubTab>("headers");
-  const mapping = buildRouteMapping(flow, routeMap);
+  const mapping = buildRouteMapping(flow, routeMap, proxyPrefix);
 
   const durationMs =
     flow.finished !== null ? Math.max(0, flow.finished - flow.started) : null;
@@ -372,17 +374,17 @@ export function HttpDevToolsView({
             ["timing", "Timing", null],
           ] as const
         ).map(([id, label, badge]) => (
-          <button
+          <a
             key={id}
-            type="button"
+            href={flowHref(flow.id, "http", id)}
             role="tab"
             aria-selected={subTab === id}
             className={`dt-subtab ${subTab === id ? "is-active" : ""}`}
-            onClick={() => setSubTab(id)}
+            onClick={e => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) { e.preventDefault(); onSubTabChange(id); } }}
           >
             <span>{label}</span>
             {badge && <span className="cf-count">{badge}</span>}
-          </button>
+          </a>
         ))}
       </div>
 

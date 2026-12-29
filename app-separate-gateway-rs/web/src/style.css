@@ -2386,6 +2386,31 @@ select:focus-visible {
   gap: 14px;
 }
 
+.cf-rp-prefix {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--cf-border);
+}
+
+.cf-rp-prefix__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.cf-rp-prefix__help {
+  margin: 0;
+  font-size: 12px;
+}
+
+.cf-rp-prefix .cf-rp-row__status {
+  padding-left: 0;
+  margin: 0;
+}
+
 .cf-rp-row {
   display: flex;
   flex-direction: column;
@@ -2464,6 +2489,14 @@ select:focus-visible {
   font-weight: 600;
 }
 
+.cf-rp-row__status--urls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  row-gap: 4px;
+  column-gap: 6px;
+}
+
 .cf-rp-row__status.is-disabled {
   color: #8c8c8c;
 }
@@ -2473,19 +2506,42 @@ select:focus-visible {
   font-weight: 500;
 }
 
+.cf-rp-urlgroup {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 5px;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .cf-rp-url {
-  display: inline;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: inherit;
-  font: inherit;
+  display: inline-block;
+  min-width: 0;
+  max-width: 100%;
+  padding: 1px 5px;
+  border: 1px solid var(--cf-border);
+  border-radius: var(--cf-radius-sm);
+  background: var(--cf-surface-subtle);
+  color: var(--cf-text);
+  font-family: var(--cf-font-mono);
+  font-size: 12px;
+  font-weight: 400;
+  text-align: left;
   text-decoration: none;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  user-select: text;
   cursor: pointer;
 }
 
+.cf-rp-url code {
+  font: inherit;
+}
+
 .cf-rp-url:hover {
-  text-decoration: underline;
+  background: var(--cf-surface-hover);
+  border-color: var(--cf-border-strong);
 }
 
 .cf-rp-add {
@@ -2610,6 +2666,22 @@ select:focus-visible {
 
 .cf-form-footer {
   display: flex;
+}
+
+.cf-settings-repository {
+  text-align: center;
+  font-size: 12px;
+}
+
+.cf-settings-repository a {
+  color: var(--cf-text-muted);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.cf-settings-repository a:hover {
+  color: var(--cf-text-secondary);
+  text-decoration: underline;
 }
 
 /* ==========================================================================
@@ -3876,3 +3948,9 @@ select:focus-visible {
     grid-column: span 1;
   }
 }
+
+.cf-empty-routes { border-collapse: collapse; max-width: 100%; text-align: left; }
+.cf-empty-routes th, .cf-empty-routes td { padding: .4rem .65rem; overflow-wrap: anywhere; }
+a.cf-direction-tab { text-decoration: none; }
+.cf-empty-route-url { color: inherit; font: inherit; background: transparent; border: 0; padding: 0; cursor: copy; text-align: left; overflow-wrap: anywhere; }
+a.dt-subtab { text-decoration: none; }

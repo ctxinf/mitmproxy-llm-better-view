@@ -28,7 +28,17 @@ function readGitHash(): string {
 
 const webVersion = readPkgVersion();
 const webBuildHash = readGitHash();
-const webBuildTime = process.env.LLMV_BUILD_TIME?.trim() || new Date().toISOString();
+const buildTimeOverride = process.env.LLMV_BUILD_TIME?.trim();
+const overrideTimestamp = buildTimeOverride
+  ? /^\d+$/.test(buildTimeOverride)
+    ? Number(buildTimeOverride)
+    : /(?:Z|[+-]\d{2}:\d{2})$/i.test(buildTimeOverride)
+      ? Date.parse(buildTimeOverride)
+      : NaN
+  : NaN;
+const webBuildTime = Number.isSafeInteger(overrideTimestamp) && overrideTimestamp > 0
+  ? overrideTimestamp
+  : Date.now();
 
 // Build standalone React 19 UI reusing root protocol transfer services and types via "@" alias.
 export default defineConfig({

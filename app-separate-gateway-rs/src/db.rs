@@ -26,6 +26,7 @@ pub struct Settings {
     pub capture_bytes: usize,
     pub max_request_bytes: usize,
     pub gap_minutes: i64,
+    pub proxy_prefix: String,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -34,6 +35,7 @@ impl Default for Settings {
             capture_bytes: 8 * 1024 * 1024,
             max_request_bytes: 32 * 1024 * 1024,
             gap_minutes: 30,
+            proxy_prefix: "/proxy".into(),
         }
     }
 }
@@ -44,6 +46,19 @@ impl Settings {
             || !(1..=10080).contains(&self.gap_minutes)
         {
             bail!("Invalid capture, request or gap limits")
+        }
+        let valid_segment = |part: &str| {
+            !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        };
+        let Some(path) = self.proxy_prefix.strip_prefix('/') else {
+            bail!("Proxy prefix must start with /")
+        };
+        if self.proxy_prefix.len() > 256 || !path.split('/').all(valid_segment) {
+            bail!("Proxy prefix must contain non-empty path segments of ASCII letters, digits, - or _")
+        }
+        let first = path.split('/').next().unwrap_or("").to_ascii_lowercase();
+        if matches!(first.as_str(), "_admin" | "api" | "assets" | "icons" | "settings" | "flows") {
+            bail!("Proxy prefix conflicts with a reserved server path")
         }
         Ok(())
     }

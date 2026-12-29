@@ -36,7 +36,8 @@ const FIELD_LABELS: Record<DisplayFieldId, string> = {
   host: "Host",
   model: "Model name",
   key: "Masked API key",
-  path: "Method & path",
+  method: "Method",
+  path: "Path",
   ago: "Relative time (ago)",
   preview: "Message preview",
 };
@@ -61,7 +62,7 @@ export function flowStatusClass(flow: Flow): string {
   return "";
 }
 
-export function buildRouteMapping(flow: Flow, routeMap: Map<string, Route>) {
+export function buildRouteMapping(flow: Flow, routeMap: Map<string, Route>, proxyPrefix: string = "/proxy") {
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const route = routeMap.get(flow.route);
   let suffix = flow.path;
@@ -80,7 +81,7 @@ export function buildRouteMapping(flow: Flow, routeMap: Map<string, Route>) {
     }
   }
 
-  const localUrl = `${origin}/proxy/${flow.route}${suffix.startsWith("/") ? suffix : `/${suffix}`}`;
+  const localUrl = `${origin}${proxyPrefix}/${flow.route}${suffix.startsWith("/") ? suffix : `/${suffix}`}`;
   const summary = `${flow.method} ${localUrl}  =>  ${remoteUrl}`;
   return { localUrl, remoteUrl, summary };
 }
@@ -200,6 +201,7 @@ export function FlowListPane({
   onToggleCollapsed,
   width,
   routeMap,
+  proxyPrefix,
   onSelect,
   onOffsetChange,
 }: {
@@ -234,6 +236,7 @@ export function FlowListPane({
   onToggleCollapsed: () => void;
   width: number;
   routeMap: Map<string, Route>;
+  proxyPrefix: string;
   onSelect: (id: string) => void;
   onOffsetChange: (offset: number) => void;
 }) {
@@ -370,10 +373,12 @@ export function FlowListPane({
             {flow.key_mask}
           </span>
         ) : null;
+      case "method":
+        return <span key="method" className="cf-method" title={flow.method}>{flow.method}</span>;
       case "path":
         return (
           <span key="path" className="cf-flow-row__path" title={mapping.summary}>
-            <span className="cf-method">{flow.method}</span> {flow.path}
+            {flow.path}
           </span>
         );
       case "ago":
@@ -415,7 +420,7 @@ export function FlowListPane({
           {groups.flatMap((g) =>
             g.sessions.flatMap((s) =>
               s.items.map((flow) => {
-                const mapping = buildRouteMapping(flow, routeMap);
+                const mapping = buildRouteMapping(flow, routeMap, proxyPrefix);
                 return (
                   <button
                     key={flow.id}
@@ -822,7 +827,7 @@ export function FlowListPane({
 
                       {!sessionCollapsed &&
                         orderedItems.map((flow) => {
-                          const mapping = buildRouteMapping(flow, routeMap);
+                          const mapping = buildRouteMapping(flow, routeMap, proxyPrefix);
                           const line1Nodes = displayLayout.line1
                             .map((f) => renderFieldNode(f, flow, mapping))
                             .filter(Boolean);
@@ -848,7 +853,7 @@ export function FlowListPane({
                                       className="cf-flow-row__host-primary"
                                       title={mapping.summary}
                                     >
-                                      {flow.host || flow.path}
+                                      {flow.host || "Request"}
                                     </span>
                                   )}
                                 </span>

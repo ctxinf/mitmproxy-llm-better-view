@@ -2,11 +2,11 @@ use crate::{
     App,
     auth::{ApiResult, Error, bad},
     classify::{classify, response_id, safe_headers, safe_path},
-    db::{Db, Flow, now},
+    db::{Db, Flow, Settings, now},
 };
 use axum::{
     body::{Body, to_bytes},
-    extract::{Path, Request, State},
+    extract::Request,
     http::{HeaderMap, StatusCode, header},
     response::Response,
 };
@@ -49,22 +49,7 @@ fn forward_headers(input: &HeaderMap, request: bool) -> HeaderMap {
     out
 }
 
-pub async fn at_root(
-    State(app): State<App>,
-    Path(name): Path<String>,
-    req: Request,
-) -> ApiResult<Response> {
-    proxy(app, name, req).await
-}
-pub async fn with_path(
-    State(app): State<App>,
-    Path((name, _)): Path<(String, String)>,
-    req: Request,
-) -> ApiResult<Response> {
-    proxy(app, name, req).await
-}
-
-async fn proxy(app: App, name: String, req: Request) -> ApiResult<Response> {
+pub async fn proxy(app: App, name: String, settings: Settings, req: Request) -> ApiResult<Response> {
     let started = now();
     let route = app
         .db
@@ -72,7 +57,6 @@ async fn proxy(app: App, name: String, req: Request) -> ApiResult<Response> {
         .await?
         .filter(|r| r.enabled)
         .ok_or_else(|| Error(StatusCode::NOT_FOUND, "Unknown or disabled route".into()))?;
-    let settings = app.db.settings().await?;
     // Preserve the raw encoded suffix and query; never accept a caller-provided upstream origin.
     let (parts, body) = req.into_parts();
     if parts.method == axum::http::Method::CONNECT || parts.headers.contains_key(header::UPGRADE) {
@@ -81,7 +65,7 @@ async fn proxy(app: App, name: String, req: Request) -> ApiResult<Response> {
             "Only HTTP(S) reverse proxying is supported".into(),
         ));
     }
-    let prefix = format!("/proxy/{name}");
+    let prefix = format!("{}/{name}", settings.proxy_prefix);
     let suffix = parts
         .uri
         .path()

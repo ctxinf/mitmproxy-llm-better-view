@@ -9,7 +9,7 @@ import { HttpDevToolsView } from "./HttpDevToolsView";
 import { ProviderIcon } from "./ProviderIcon";
 import { LlmVisualizer } from "./llm/LlmVisualizer";
 
-type InspectorTab = "request" | "response" | "http";
+import { flowHref, type HttpSubTab, type InspectorTab } from "../navigation";
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -147,20 +147,25 @@ export function FlowInspector({
   flow,
   routeMap,
   showFloatNav = true,
+  activeTab, httpSubTab, onTabChange, proxyPrefix,
   onDelete,
 }: {
   flow: Detail;
   routeMap: Map<string, Route>;
   showFloatNav?: boolean;
+  activeTab: InspectorTab;
+  httpSubTab: HttpSubTab;
+  onTabChange: (tab: InspectorTab, subTab?: HttpSubTab) => void;
+  proxyPrefix: string;
   onDelete: (id: string) => void;
 }) {
-  const [activeTab, setActiveTab] = useState<InspectorTab>("request");
+
   const [overrideStandard, setOverrideStandard] = useState<Standard | "">("");
   const [protocolModalOpen, setProtocolModalOpen] = useState(false);
 
   const effectiveStandard: Standard = overrideStandard || flow.standard;
   const isResSse = flow.content_type.toLowerCase().includes("text/event-stream");
-  const mapping = buildRouteMapping(flow, routeMap);
+  const mapping = buildRouteMapping(flow, routeMap, proxyPrefix);
 
   const sseEventCount = useMemo(() => {
     if (!isResSse || !flow.response_body) return 0;
@@ -319,35 +324,35 @@ export function FlowInspector({
       {/* Tab Bar: Request | Response on left, HTTP (DevTools) on right; sizes live in HTTP sub-tabs */}
       <div className="cf-inspector__bar">
         <div className="cf-direction-tabs" role="tablist" aria-label="Inspector view">
-          <button
-            type="button"
+          <a
+            href={flowHref(flow.id, "request")}
             role="tab"
             className={`cf-direction-tab ${activeTab === "request" ? "is-active" : ""}`}
             aria-selected={activeTab === "request"}
-            onClick={() => setActiveTab("request")}
+            onClick={e => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) { e.preventDefault(); onTabChange("request"); } }}
           >
             Request
-          </button>
+          </a>
 
-          <button
-            type="button"
+          <a
+            href={flowHref(flow.id, "response")}
             role="tab"
             className={`cf-direction-tab ${activeTab === "response" ? "is-active" : ""}`}
             aria-selected={activeTab === "response"}
-            onClick={() => setActiveTab("response")}
+            onClick={e => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) { e.preventDefault(); onTabChange("response"); } }}
           >
             Response
-          </button>
+          </a>
 
-          <button
-            type="button"
+          <a
+            href={flowHref(flow.id, "http")}
             role="tab"
             className={`cf-direction-tab cf-direction-tab--right ${activeTab === "http" ? "is-active" : ""}`}
             aria-selected={activeTab === "http"}
-            onClick={() => setActiveTab("http")}
+            onClick={e => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) { e.preventDefault(); onTabChange("http"); } }}
           >
             HTTP
-          </button>
+          </a>
         </div>
       </div>
 
@@ -366,6 +371,9 @@ export function FlowInspector({
         {activeTab === "http" ? (
           <HttpDevToolsView
             flow={flow}
+            proxyPrefix={proxyPrefix}
+            subTab={httpSubTab}
+            onSubTabChange={next => onTabChange("http", next)}
             effectiveStandard={effectiveStandard}
             routeMap={routeMap}
             sseEventCount={sseEventCount}

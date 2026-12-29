@@ -4,6 +4,7 @@ import { formatDateTime } from "../grouping";
 import { copyText, notify } from "../hooks";
 import type { Route, Settings, SystemInfo } from "../types";
 import { Switch } from "./Switch";
+import { formatBuildTime } from "./VersionBadge";
 
 type Scheme = "https" | "http";
 
@@ -138,12 +139,39 @@ function LogoutIcon() {
   );
 }
 
+function validateProxyPrefix(prefix: string): string | null {
+  if (prefix.length > 256 || !/^\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(prefix)) {
+    return "Use a leading slash and one or more path segments (letters, numbers, hyphens or underscores), with no trailing slash. Maximum 256 characters.";
+  }
+  if (["_admin", "api", "assets", "icons", "settings", "flows"].includes(prefix.split("/")[1].toLowerCase())) {
+    return "This prefix is reserved by the gateway's own UI or API.";
+  }
+  return null;
+}
+
+function CopyRouteUrl({ url, kind }: { url: string; kind: "upstream" | "base" }) {
+  const label = kind === "upstream" ? "upstream URL" : "client base URL";
+  return (
+    <button
+      type="button"
+      className="cf-rp-url"
+      title={`Click to copy ${label}`}
+      aria-label={`Copy ${label}: ${url}`}
+      onClick={() => copyText(url, kind === "upstream" ? "Upstream URL copied" : "Base URL copied")}
+    >
+      <code>{url}</code>
+    </button>
+  );
+}
+
 export function SettingsView({
   authEnabled,
   pollSeconds,
   onPollSecondsChange,
   showFloatNav,
   onShowFloatNavChange,
+  showBrand,
+  onShowBrandChange,
   targetSection,
   onTargetHandled,
   onSaved,
@@ -154,6 +182,8 @@ export function SettingsView({
   onPollSecondsChange: (sec: number) => void;
   showFloatNav: boolean;
   onShowFloatNavChange: (v: boolean) => void;
+  showBrand: boolean;
+  onShowBrandChange: (v: boolean) => void;
   targetSection?: string | null;
   onTargetHandled?: () => void;
   onSaved: () => void;
@@ -161,6 +191,8 @@ export function SettingsView({
 }) {
   const [rows, setRows] = useState<RouteRow[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [proxyPrefixDraft, setProxyPrefixDraft] = useState<string | null>(null);
+  const [proxyPrefixError, setProxyPrefixError] = useState("");
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [highlightedSection, setHighlightedSection] = useState<string | null>(null);
@@ -173,6 +205,8 @@ export function SettingsView({
   const pendingFocusId = useRef<string | null>(null);
 
   const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const proxyPrefix = settings?.proxy_prefix ?? "/proxy";
+  const proxyPrefixInput = proxyPrefixDraft ?? proxyPrefix;
 
   const refresh = async (includeRoutes = true) => {
     if (includeRoutes) {
@@ -376,9 +410,39 @@ export function SettingsView({
     }
   }
 
+  async function handleProxyPrefixSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!settings || saving) return;
+    const prefix = proxyPrefixInput.trim();
+    const validationError = validateProxyPrefix(prefix);
+    if (validationError) {
+      setProxyPrefixError(validationError);
+      return;
+    }
+
+    setProxyPrefixError("");
+    setSaving(true);
+    try {
+      // Save only the prefix, without persisting edits in the other settings form.
+      const current = await api<Settings>("/settings");
+      await api("/settings", {
+        method: "PUT",
+        body: JSON.stringify({ ...current, proxy_prefix: prefix }),
+      });
+      setSettings((previous) => previous && { ...previous, proxy_prefix: prefix });
+      setProxyPrefixDraft(null);
+      onSaved();
+      notify("Proxy prefix saved");
+    } catch (err) {
+      setProxyPrefixError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
   function handleSettingsSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!settings) return;
+    if (!settings || saving) return;
     if (
       !settings.auth_enabled &&
       !window.confirm(
@@ -392,7 +456,11 @@ export function SettingsView({
       ...(password ? { password } : {}),
     };
     runAction(async () => {
-      await api("/settings", { method: "PUT", body: JSON.stringify(payload) });
+      const current = await api<Settings>("/settings");
+      await api("/settings", {
+        method: "PUT",
+        body: JSON.stringify({ ...payload, proxy_prefix: current.proxy_prefix ?? proxyPrefix }),
+      });
       setPassword("");
     }, "Settings saved");
   }
@@ -440,7 +508,7 @@ export function SettingsView({
                     <span className="cf-muted">
                       {" "}
                       ({info.server.build_hash}
-                      {info.server.build_time ? ` · ${info.server.build_time}` : ""})
+                      {info.server.build_time ? ` · ${formatBuildTime(info.server.build_time)}` : ""})
                     </span>
                   )}
                 </span>
@@ -477,13 +545,49 @@ export function SettingsView({
             <p className="cf-muted">Requests are forwarded to a preconfigured destination.</p>
           </div>
 
+          {settings && (
+            <form className="cf-rp-prefix" onSubmit={handleProxyPrefixSubmit}>
+              <div className="cf-rp-prefix__controls">
+                <label className="cf-rp-text" htmlFor="proxy-prefix">Proxy path prefix</label>
+                <input
+                  id="proxy-prefix"
+                  className="cf-rp-host cf-mono"
+                  value={proxyPrefixInput}
+                  placeholder="/proxy"
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={saving}
+                  aria-invalid={!!proxyPrefixError}
+                  aria-describedby="proxy-prefix-help"
+                  onChange={(e) => {
+                    setProxyPrefixDraft(e.target.value);
+                    setProxyPrefixError("");
+                  }}
+                />
+                <button
+                  type="submit"
+                  className="cf-btn cf-btn--primary cf-btn--xs"
+                  disabled={saving || proxyPrefixInput.trim() === proxyPrefix}
+                >
+                  Save prefix
+                </button>
+              </div>
+              <p id="proxy-prefix-help" className="cf-muted cf-rp-prefix__help">
+                Default: <code>/proxy</code>. Applies to every route immediately; update your clients' base URLs after changing it.
+              </p>
+              {proxyPrefixError && (
+                <p className="cf-rp-row__status is-error" role="alert">{proxyPrefixError}</p>
+              )}
+            </form>
+          )}
+
           <div className="cf-rp-list">
             {rows.map((row) => {
               const dirty = isRowDirty(row);
               const busy = savingRowId === row.id;
               const canSave = dirty && row.name.trim() !== "" && row.host.trim() !== "";
               const isSaved = row.savedName !== null;
-              const baseUrl = `${origin}/proxy/${row.savedName ?? row.name.trim()}`;
+              const baseUrl = `${origin}${proxyPrefix}/${row.savedName ?? row.name.trim()}`;
 
               return (
                 <div
@@ -577,21 +681,26 @@ export function SettingsView({
                   {row.error ? (
                     <div className="cf-rp-row__status is-error">{row.error}</div>
                   ) : isSaved && row.enabled ? (
-                    <div className="cf-rp-row__status is-active">
-                      Reverse proxy to {row.savedUpstream} listening at{" "}
-                      <button
-                        type="button"
-                        className="cf-rp-url"
-                        title="Click to copy client base URL"
-                        onClick={() => copyText(baseUrl, "Base URL copied")}
-                      >
-                        {baseUrl}
-                      </button>
-                      .
+                    <div className="cf-rp-row__status cf-rp-row__status--urls is-active">
+                      <span className="cf-rp-urlgroup">
+                        <span>Reverse proxy to</span>
+                        <CopyRouteUrl url={row.savedUpstream} kind="upstream" />
+                      </span>
+                      <span className="cf-rp-urlgroup">
+                        <span>listening at</span>
+                        <CopyRouteUrl url={baseUrl} kind="base" />
+                      </span>
                     </div>
                   ) : isSaved ? (
-                    <div className="cf-rp-row__status is-disabled">
-                      Reverse proxy to {row.savedUpstream} is disabled ({baseUrl}).
+                    <div className="cf-rp-row__status cf-rp-row__status--urls is-disabled">
+                      <span className="cf-rp-urlgroup">
+                        <span>Reverse proxy to</span>
+                        <CopyRouteUrl url={row.savedUpstream} kind="upstream" />
+                      </span>
+                      <span className="cf-rp-urlgroup">
+                        <span>disabled · Base URL</span>
+                        <CopyRouteUrl url={baseUrl} kind="base" />
+                      </span>
                     </div>
                   ) : (
                     <div className="cf-rp-row__status is-disabled">
@@ -755,6 +864,17 @@ export function SettingsView({
 
           <div className="cf-kv-flat">
             <div className="cf-kv-flat__row">
+              <span className="cf-kv-flat__label">Site icon and title</span>
+              <span className="cf-kv-flat__value">
+                <Switch
+                  checked={showBrand}
+                  label={showBrand ? "Enabled" : "Disabled"}
+                  ariaLabel="Show site icon and title"
+                  onChange={onShowBrandChange}
+                />
+              </span>
+            </div>
+            <div className="cf-kv-flat__row">
               <span className="cf-kv-flat__label">Floating message navigator</span>
               <span className="cf-kv-flat__value">
                 <Switch
@@ -871,6 +991,15 @@ export function SettingsView({
             </div>
           </section>
         )}
+        <footer className="cf-settings-repository">
+          <a
+            href="https://github.com/ctxinf/mitmproxy-llm-better-view"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            GitHub · ctxinf/mitmproxy-llm-better-view
+          </a>
+        </footer>
       </div>
     </main>
   );

@@ -37,7 +37,7 @@ jobs:
           {
             echo "version=$version"
             echo "hash=$(git rev-parse --short=7 HEAD)"
-            echo "time=$(git show -s --format=%cI HEAD)"
+            echo "time=$(date -u +%s%3N)"
           } >> "$GITHUB_OUTPUT"
       - name: Exercise pipe-to-bash installer (offline)
         run: python3 app-separate-gateway-rs/tests/installer.py
