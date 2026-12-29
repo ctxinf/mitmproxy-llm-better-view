@@ -38,16 +38,18 @@ def run():
     pi = {**flow, "id": "64f0741b-79ab-4600-873d-745d59059a96", "client": "pi", "message_count": 4}
     unknown = {**flow, "id": "64f0741b-79ab-4600-873d-745d59059a97", "client": "fixture-cli", "message_count": 0}
 
+    rows = [flow, pi, unknown]
+
     def serve(route):
         path = urlparse(route.request.url).path
         if path.startswith("/_admin/"):
             key = path.removeprefix("/_admin/")
             responses = {
-                "flows": {"items": [flow, pi, unknown], "total": 3},
+                "flows": {"items": [{k: v for k, v in row.items() if k not in ("request_body", "response_body")} for row in rows], "total": len(rows)},
                 "routes": [dict(name="sample", upstream="https://example.test", enabled=True)],
                 "settings": dict(proxy_prefix="/proxy", gap_minutes=1, auth_enabled=False,
                                  capture_bytes=100, max_request_bytes=100),
-                "facets": dict(standards=[["openai-response", 3]], hosts=[], models=[], keys=[]),
+                "facets": dict(standards=[["openai-response", len(rows)]], hosts=[], models=[], keys=[]),
                 "session": dict(authenticated=True, auth_enabled=False),
                 f"flows/{FLOW_ID}": flow,
             }
@@ -61,14 +63,87 @@ def run():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"),
                                              args=["--disable-dev-shm-usage", "--no-sandbox"])
-        for width in (1280, 390):
-            page = browser.new_page(viewport={"width": width, "height": 800}, permissions=["clipboard-read", "clipboard-write"])
+        for width, theme in ((1280,"light"), (390,"light"), (390,"dark"), (820,"dark"), (821,"light")):
+            page = browser.new_page(viewport={"width": width, "height": 800}, permissions=["clipboard-read", "clipboard-write"], color_scheme=theme)
+            page.set_default_timeout(8000)
             page.route("**/*", serve)
             page.add_init_script("""if (!localStorage.getItem("llmv:v7:displayLayout"))
               localStorage.setItem("llmv:v7:displayLayout", JSON.stringify({
                 line1:["client","message_count","host"],line2:[],
                 enabled:{client:true,message_count:true,host:true,model:false,ago:false}
               }));""")
+            def verify_tabs(active):
+                tabs = page.locator(".cf-direction-tab")
+                expect(tabs).to_have_count(3)
+                assert tabs.evaluate_all("""(links, active) => links.every(link => {
+                  const current = link.textContent.trim().toLowerCase() === active;
+                  const style = getComputedStyle(link);
+                  const bar = getComputedStyle(link, '::after');
+                  return link.getAttribute('aria-selected') === String(current) &&
+                    style.textDecorationLine === (current ? 'none' : 'underline') &&
+                    (!current || (bar.height === '2px' && bar.backgroundColor !== 'rgba(0, 0, 0, 0)'));
+                })""", active), (width, theme, active)
+
+            # Verify actual tab click navigation and selected/unselected styles.
+            print(f"{width}px {theme}: tabs/list", flush=True)
+            page.goto(f"{ORIGIN}/flows/{FLOW_ID}/request")
+            verify_tabs("request")
+            if width == 390:
+                home = page.get_by_role("link", name="Home")
+                expect(home).to_be_visible()
+                assert home.evaluate("""link => {
+                  const a = link.getBoundingClientRect();
+                  const b = document.querySelector(".cf-toolbar__right").getBoundingClientRect();
+                  const logo = link.querySelector("img").getBoundingClientRect();
+                  return a.right <= b.left && logo.right <= b.left && b.right <= innerWidth;
+                }"""), (width, theme, "toolbar")
+            for direction in ("response", "http", "request"):
+                page.locator(".cf-direction-tabs").get_by_role("tab", name="HTTP" if direction=="http" else direction.capitalize(), exact=True).click()
+                expect(page).to_have_url(f"{ORIGIN}/flows/{FLOW_ID}/{direction}")
+                verify_tabs(direction)
+                if width == 390 and direction == "response" and (screenshot_dir := os.getenv("GATEWAY_UI_TEST_SCREENSHOT_DIR")):
+                    page.screenshot(path=str(Path(screenshot_dir) / f"tabs-{width}-{theme}.png"))
+
+            if width <= 820:
+                page.get_by_role("button", name="Display", exact=False).click()
+                popover = page.get_by_role("dialog", name="Display options")
+                expect(popover).to_be_visible()
+                bounds = popover.bounding_box()
+                assert 0 <= bounds["x"] and bounds["x"] + bounds["width"] <= width
+                checkbox = popover.get_by_role("checkbox", name="Method", exact=True)
+                checkbox.scroll_into_view_if_needed()
+                assert checkbox.evaluate("""el => {
+                  const r=el.getBoundingClientRect();
+                  return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+                }""")
+                page.keyboard.press("Escape")
+                expect(popover).to_have_count(0)
+
+            # Dense list scrolling/collapse at both sides of the responsive breakpoint.
+            rows.extend({**unknown, "id": f"fixture-{i}"} for i in range(45))
+            try:
+                page.reload()
+                expect(page.locator(".cf-flow-row")).to_have_count(len(rows))
+                list_pane = page.locator(".cf-list-pane")
+                if width <= 820:
+                    assert list_pane.evaluate("el => getComputedStyle(el).position") == "relative"
+                    scroller = list_pane.locator(".cf-flow-scroll")
+                    assert scroller.evaluate("el => el.clientHeight <= 321 && el.scrollHeight > el.clientHeight")
+                    scroller.evaluate("el => el.scrollTop = el.scrollHeight")
+                    assert scroller.evaluate("el => el.scrollTop") > 0
+                    page.get_by_role("button", name="Collapse list panel").click()
+                    expect(list_pane).to_have_class("cf-list-pane cf-list-pane--collapsed")
+                    assert scroller.evaluate("el => el.scrollWidth > el.clientWidth && el.clientHeight <= 34")
+                    scroller.evaluate("el => el.scrollLeft = el.scrollWidth")
+                    assert scroller.evaluate("el => el.scrollLeft") > 0
+                    page.get_by_role("button", name="Expand list panel").click()
+                else:
+                    assert list_pane.evaluate("el => getComputedStyle(el).position") == "sticky"
+            finally:
+                del rows[3:]
+            if width in (820, 821):
+                page.close()
+                continue
             for direction in ("request", "response"):
                 page.goto(f"{ORIGIN}/flows/{FLOW_ID}/{direction}")
                 nav = page.get_by_role("navigation", name="Message quick jump")
@@ -89,11 +164,23 @@ def run():
                     }""")
                 box.evaluate("(el) => el.scrollIntoView({block: 'center'})", timeout=5000)
                 expect(nav).to_be_visible()
+                list_rect = page.locator(".cf-list-pane").bounding_box()
+                if width <= 820:
+                    assert list_rect["y"] + list_rect["height"] <= 0, (
+                        width, theme, direction, list_rect
+                    )
+                    # A scrolled-away list is not a hit-test target over inspector text.
+                    assert not page.evaluate("""() => {
+                      const el = document.elementFromPoint(innerWidth / 2, 10);
+                      return !!el?.closest('.cf-list-pane');
+                    }""")
+                else:
+                    assert list_rect["y"] == 0
                 nav_width = nav.bounding_box()["width"]
                 assert 24 <= nav_width <= 35, (width, direction, nav_width)
                 gutter = page.locator(".cf-visual-stage").bounding_box()["width"] - page.locator(".cf-visual-content").bounding_box()["width"]
                 assert gutter <= 37, (width, direction, gutter)
-                print(f"{width}px {direction}: nav {nav_width:.1f}px, content gutter {gutter:.1f}px", flush=True)
+                print(f"{width}px {theme} {direction}: nav {nav_width:.1f}px, content gutter {gutter:.1f}px", flush=True)
                 expect(nav.get_by_role("button", name="Jump to Messages section (12)")).to_be_visible()
                 # Force RAW if heuristic interpreted this text as Markdown.
                 if not box.get_by_role("button", name="Toggle line wrap").count():
@@ -116,7 +203,7 @@ def run():
                     }"""), (width, direction, control)
                 if screenshot_dir := os.getenv("GATEWAY_UI_TEST_SCREENSHOT_DIR"):
                     copy.hover()
-                    page.screenshot(path=str(Path(screenshot_dir) / f"nav-{width}-{direction}.png"))
+                    page.screenshot(path=str(Path(screenshot_dir) / f"nav-{width}-{theme}-{direction}.png"))
                 wrap.click()
                 expect(box.locator("pre")).not_to_have_class("llm-code-pre is-wrap")
                 copy.click()

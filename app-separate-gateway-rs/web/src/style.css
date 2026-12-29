@@ -872,6 +872,8 @@ select:focus-visible {
 .cf-brand-btn {
   display: inline-flex;
   align-items: center;
+  min-width: 0;
+  max-width: 100%;
   gap: 7px;
   height: 28px;
   padding: 0 5px;
@@ -904,8 +906,10 @@ select:focus-visible {
 }
 
 .cf-brand__title {
-  display: inline-flex;
-  align-items: center;
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 13.5px;
   font-weight: 600;
   line-height: 1;
@@ -1086,6 +1090,7 @@ select:focus-visible {
   background: var(--cf-surface);
   position: sticky;
   top: 0;
+  z-index: 15; /* Keep inspector-local hover tools below the sidebar. */
   height: calc(100vh - 36px);
   align-self: flex-start;
   overflow: hidden;
@@ -3999,10 +4004,34 @@ select:focus-visible {
     flex-direction: column;
   }
 
+  /* In a single-column layout, a sticky full-width list overlaps the
+     inspector while scrolling. Keep the list in the page's normal flow
+     and cap only the scrollable rows, not the controls or popovers. */
   .cf-list-pane {
+    position: relative;
+    top: auto;
     width: 100% !important;
-    height: 40%;
+    min-width: 0;
+    height: auto;
+    align-self: stretch;
+    overflow: visible;
     border-bottom: 1px solid var(--cf-border);
+  }
+
+  .cf-list-pane .cf-flow-scroll {
+    flex: 0 1 auto;
+    max-height: min(40dvh, 320px);
+  }
+
+  .cf-list-pane--collapsed .cf-flow-scroll {
+    display: flex;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  .cf-list-pane--collapsed .cf-flow-rail-item {
+    flex: 0 0 44px;
+    border-bottom: 0;
   }
 
   .cf-splitter {
@@ -4018,9 +4047,17 @@ select:focus-visible {
   }
 }
 
+@media (max-width: 640px) {
+  .cf-brand__tag { display: none; }
+}
+
+@media (max-width: 480px) {
+  .cf-brand__title { display: none; }
+  .cf-brand-logo { max-width: 100%; object-fit: contain; flex-shrink: 1; }
+}
+
 .cf-empty-routes { border-collapse: collapse; max-width: 100%; text-align: left; }
 .cf-empty-routes th, .cf-empty-routes td { padding: .4rem .65rem; overflow-wrap: anywhere; }
-a.cf-direction-tab { text-decoration: none; }
 .cf-empty-route-url { color: inherit; font: inherit; background: transparent; border: 0; padding: 0; cursor: copy; text-align: left; overflow-wrap: anywhere; }
 a.dt-subtab { text-decoration: none; }
 
