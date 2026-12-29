@@ -8,10 +8,8 @@
 <a href="../README.md">English README</a>
 
 > [!TIP]
-> **(✨New) 现在有一个独立的 Gateway 服务**
->
 > <details>
-> <summary>⬇️ details</summary>
+> <summary>(New) 现在有一个独立的 Gateway 服务</summary>
 >
 > [README](../app-separate-gateway-rs/README.md)
 >

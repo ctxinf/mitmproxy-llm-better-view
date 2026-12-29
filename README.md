@@ -11,10 +11,8 @@
 <a href="docs/README_CN.md">简体中文README</a>
 
 > [!TIP]
-> **(✨New) LLM Better View is also available as a standalone gateway.**
->
 > <details>
-> <summary>⬇️ details</summary>
+> <summary>(New) LLM Better View is also available as a standalone gateway.</summary>
 >
 > [README](./app-separate-gateway-rs/README.md)
 >
