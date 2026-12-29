@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Existing gateway release tag (e.g. llm-better-view-gateway-v0.3.2)
+        description: Existing gateway release tag (e.g. llm-better-view-gateway-v0.4.0)
         required: true
         type: string
 

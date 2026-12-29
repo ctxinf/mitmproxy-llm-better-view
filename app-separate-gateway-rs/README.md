@@ -11,11 +11,11 @@ Standalone HTTP(S) reverse proxy and LLM traffic viewer. Supports OpenAI Chat/Re
 **CLI** (Linux x64/ARM64, macOS ARM64)
 
 ```sh
-curl -fsSL https://github.com/ctxinf/mitmproxy-llm-better-view/releases/download/llm-better-view-gateway-v0.3.2/install.sh | bash
+curl -fsSL https://github.com/ctxinf/mitmproxy-llm-better-view/releases/download/llm-better-view-gateway-v0.4.0/install.sh | bash
 ~/.local/bin/llm-better-view-gateway
 ```
 
-Windows x64: download the ZIP from [Releases](https://github.com/ctxinf/mitmproxy-llm-better-view/releases/tag/llm-better-view-gateway-v0.3.2).
+Windows x64: download the ZIP from [Releases](https://github.com/ctxinf/mitmproxy-llm-better-view/releases/tag/llm-better-view-gateway-v0.4.0).
 
 **Docker**
 
