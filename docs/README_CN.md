@@ -11,7 +11,7 @@
 > <details>
 > <summary>(New) 现在有一个独立的 Gateway 服务</summary>
 >
-> [README](../app-separate-gateway-rs/README.md)
+> [README](../app-separate-gateway-rs/README_CN.md)
 >
 > ```bash
 > curl -fsSL https://github.com/ctxinf/mitmproxy-llm-better-view/releases/download/rust-service-v0.2.1/install.sh | bash

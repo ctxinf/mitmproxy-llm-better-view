@@ -1,0 +1,11 @@
+services:
+  gateway:
+    image: ghcr.io/ctxinf/mitmproxy-llm-better-view-service:latest
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - gateway-data:/data
+    restart: unless-stopped
+
+volumes:
+  gateway-data:
