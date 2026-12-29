@@ -1,5 +1,6 @@
-// Client tool badge extracted from User-Agent (substring before "/").
-// Structured as a dedicated component so automatic client-specific icons can be added later.
+import { useState } from "react";
+import { clientIcon } from "../clientIcons";
+
 export function parseClientName(value?: string): string {
   if (!value) return "";
   const trimmed = value.trim();
@@ -17,10 +18,21 @@ export function ClientBadge({
   userAgent?: string;
 }) {
   const name = parseClientName(client || userAgent);
+  const icon = clientIcon(name);
+  const [failedSrc, setFailedSrc] = useState<string | undefined>();
   if (!name) return null;
 
+  const title = `Client: ${icon?.label ?? name}${userAgent ? ` (${userAgent})` : ""}`;
+  if (icon && failedSrc !== icon.src) {
+    return (
+      <span className="cf-client-icon" role="img" title={title} aria-label={icon.label}>
+        <img src={icon.src} alt="" width={15} height={15} onError={() => setFailedSrc(icon.src)} />
+      </span>
+    );
+  }
+  // Unknown client, or unavailable image: keep the original text badge.
   return (
-    <span className="cf-client-badge" title={userAgent || `Client: ${name}`}>
+    <span className="cf-client-badge" title={title}>
       {name}
     </span>
   );

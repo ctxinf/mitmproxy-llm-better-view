@@ -1404,6 +1404,27 @@ select:focus-visible {
   flex-shrink: 0;
 }
 
+.cf-client-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 17px;
+  width: 17px;
+  height: 17px;
+  border-radius: 3px;
+}
+
+.cf-client-icon img {
+  display: block;
+  width: 15px;
+  height: 15px;
+  object-fit: contain;
+}
+
+[data-theme="dark"] .cf-client-icon {
+  background: #fff;
+}
+
 .cf-flow-row__icon {
   display: inline-flex;
   align-items: center;
@@ -1461,11 +1482,7 @@ select:focus-visible {
 }
 
 .cf-flow-row__message-count {
-  font-family: var(--cf-font-mono);
-  font-size: 11px;
-  color: var(--cf-text-muted);
-  flex-shrink: 0;
-  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .cf-flow-row__tail {
@@ -1767,7 +1784,7 @@ select:focus-visible {
   margin: 0;
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: 2px;
 }
 
 .cf-visual-content {
@@ -3643,18 +3660,19 @@ select:focus-visible {
 .cf-float-nav {
   position: sticky;
   top: max(12px, calc(50vh - 180px));
-  flex: 0 0 78px;
+  flex: 0 0 auto;
   min-width: 0;
+  font: 11px var(--cf-font-mono);
   max-height: min(360px, calc(50vh - 12px));
   display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: 1px;
-  padding: 4px 2px;
+  padding: 2px 0;
   background: transparent;
   border: none;
   box-shadow: none;
-  opacity: 0.45;
+  opacity: 0.55;
   transition: opacity 0.16s ease;
 }
 
@@ -3668,16 +3686,15 @@ select:focus-visible {
 }
 
 .cf-float-nav__head {
-  padding: 2px 4px 3px;
+  padding: 1px 0;
   margin-bottom: 1px;
   border: none;
   background: transparent;
-  font-size: 10.5px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--cf-text-muted);
-  text-align: right;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  text-align: center;
+  min-width: 0;
 }
 
 .cf-float-nav__head:hover {
@@ -3691,18 +3708,21 @@ select:focus-visible {
   gap: 1px;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-width: none;
 }
 
 .cf-float-nav__item {
   flex-shrink: 0;
-  padding: 1px 5px;
+  min-height: 20px;
+  padding: 2px 0;
   border: none;
   border-radius: var(--cf-radius-sm);
   background: transparent;
   color: var(--cf-text-muted);
-  font-size: 11px;
+  font: inherit;
   font-variant-numeric: tabular-nums;
   text-align: right;
+  white-space: nowrap;
 }
 
 .cf-float-nav__item:hover {
@@ -3718,8 +3738,9 @@ select:focus-visible {
 .cf-float-nav__gap {
   font-size: 10px;
   color: var(--cf-text-muted);
-  padding: 0 5px;
+  padding: 0;
   line-height: 1.1;
+  text-align: right;
   user-select: none;
 }
 
@@ -4002,11 +4023,6 @@ select:focus-visible {
 a.cf-direction-tab { text-decoration: none; }
 .cf-empty-route-url { color: inherit; font: inherit; background: transparent; border: 0; padding: 0; cursor: copy; text-align: left; overflow-wrap: anywhere; }
 a.dt-subtab { text-decoration: none; }
-
-@media (max-width: 520px) {
-  .cf-visual-stage { gap: 4px; }
-  .cf-float-nav { flex-basis: 57px; }
-}
 
 /* Host icon overrides are confined to the visual badge, not protocol detection. */
 .cf-provider-icon--custom {

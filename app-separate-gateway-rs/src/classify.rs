@@ -18,11 +18,38 @@ pub struct Metadata {
     pub message_count: Option<i64>,
 }
 
+// These are advertised client identities, not authenticated process identities.
+// See tests/client-identity-sources.md for upstream wire evidence.
+fn known_client_product(value: &str) -> Option<&'static str> {
+    let token = value.split_whitespace().next()?.split('/').next()?;
+    match token.to_ascii_lowercase().as_str() {
+        "pi" => Some("pi"),
+        "codex_cli_rs" | "codex-tui" | "codex_vscode" | "codex_chatgpt_desktop" | "codex_atlas" => Some("codex"),
+        "claude-cli" => Some("claudecode"),
+        "deepseek-harness" => Some("dsh"),
+        "goose" | "goose-muse-code" => Some("goose"),
+        "githubcopilotchat" | "githubcopilot" => Some("github-copilot"),
+        "hermesagent" | "hermes-agent" | "hermes-cli" => Some("hermes"),
+        "openclaw" => Some("openclaw"),
+        "cline" => Some("cline"),
+        "roocode" | "roo-code" => Some("roo-code"),
+        "geminicli" => Some("gemini-cli"),
+        "opencode" => Some("opencode"),
+        "continue" => Some("continue"),
+        _ => None,
+    }
+}
+
 pub fn parse_client_from_ua(ua: &str) -> String {
     let trimmed = ua.trim();
     if trimmed.is_empty() {
         return String::new();
     }
+    if let Some(client) = known_client_product(trimmed) {
+        return client.to_string();
+    }
+    // Preserve the original text fallback for unrecognized products; do not
+    // interpret OpenAI/JS, Anthropic/Python, node-fetch, browser UAs, etc.
     let head = if let Some((prefix, _)) = trimmed.split_once('/') {
         prefix.trim()
     } else {
@@ -35,11 +62,46 @@ pub fn client_from_headers_json(raw: &str) -> String {
     let Ok(pairs) = serde_json::from_str::<Vec<(String, String)>>(raw) else {
         return String::new();
     };
-    pairs
-        .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case("user-agent"))
-        .map(|(_, v)| parse_client_from_ua(v))
-        .unwrap_or_default()
+    let get = |name: &str| pairs.iter().find(|(k, _)| k.eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.trim()).filter(|v| !v.is_empty());
+    let ua = get("user-agent").unwrap_or("");
+    // Aider's Copilot integration reports its own Editor-Version even though
+    // downstream provider libraries can carry a Copilot UA.
+    if get("editor-version").and_then(|v| v.split_once('/'))
+        .is_some_and(|(product, version)| product.eq_ignore_ascii_case("aider") && !version.is_empty())
+    {
+        return "aider".into();
+    }
+    // OpenRouter-compatible attribution requires the exact title AND the exact
+    // official referrer. A lone generic title is insufficient.
+    let attributed = get("http-referer").and_then(|referer| {
+        let referer = referer.trim_end_matches('/');
+        let title = get("x-openrouter-title").or_else(|| get("x-title"))?;
+        match (referer, title.to_ascii_lowercase().as_str()) {
+            ("https://pi.dev", "pi") => Some("pi"),
+            ("https://goose-docs.ai", "goose") => Some("goose"),
+            ("https://cline.bot", "cline") => Some("cline"),
+            ("https://hermes-agent.nousresearch.com", "hermes agent") => Some("hermes"),
+            ("https://openclaw.ai", "openclaw") => Some("openclaw"),
+            ("https://github.com/RooVetGit/Roo-Cline", "roo code") => Some("roo-code"),
+            _ => None,
+        }
+    });
+    // pi-ai is also a library; an explicit app-attribution pair can identify
+    // the application using it. Otherwise prefer the first advertised UA product.
+    let product = known_client_product(ua);
+    if product == Some("pi") {
+        if let Some(app) = attributed { return app.into(); }
+    }
+    if let Some(client) = product.or(attributed) {
+        return client.into();
+    }
+    if get("originator").is_some_and(|v| matches!(v,
+        "codex_cli_rs" | "codex-tui" | "codex_vscode" | "codex_chatgpt_desktop" | "codex_atlas"))
+    {
+        return "codex".into();
+    }
+    parse_client_from_ua(ua)
 }
 
 pub fn mask_key(key: &str) -> String {
@@ -429,6 +491,58 @@ pub fn response_id(value: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn declared_client_identities() {
+        let ua_cases = [
+            ("pi/1.12.0 (linux; node/v24.24.0; x64)", "pi"),
+            ("codex_cli_rs/0.180.0 (Linux 6.1; x86_64) Terminal/1", "codex"),
+            ("codex_vscode/0.180.0", "codex"),
+            ("claude-cli/2.1.358 (external, sdk-cli)", "claudecode"),
+            ("deepseek-harness/0.4.0-rc.1 (+https://github.com/deepseek-ai/deepseek-harness) dsh-profile/sdk", "dsh"),
+            ("goose/1.65.0", "goose"),
+            ("goose-muse-code", "goose"),
+            ("GitHubCopilotChat/0.44.0", "github-copilot"),
+            ("GithubCopilot/1.155.0", "github-copilot"),
+            ("Hermes-Agent/1.0.6", "hermes"),
+            ("HermesAgent/1.0.6", "hermes"),
+            ("openclaw/2026.12.21", "openclaw"),
+            ("Cline/4.1.16 ai-sdk/provider-utils/1", "cline"),
+            ("RooCode/3.40.0", "roo-code"),
+            ("roo-code/3.40.0", "roo-code"),
+            ("GeminiCLI/0.34.0/gemini-pro (linux; x64)", "gemini-cli"),
+            ("opencode/1.14.28 ai-sdk/provider-utils/X", "opencode"),
+            ("opencode/stable/2.1.4/tui", "opencode"),
+            ("Continue/1.1.0", "continue"),
+            ("OpenAI/JS 6.15.0 (pi)", "OpenAI"),
+            ("Anthropic/Python 1.2.3", "Anthropic"),
+            ("node-fetch", "node-fetch"),
+            ("Mozilla/5.0 (Cline/4.0)", "Mozilla"),
+            ("clinetest/1", "clinetest"),
+            ("not-goose/1", "not-goose"),
+            ("claude-code/0.1.0", "claude-code"),
+            ("", ""),
+        ];
+        for (ua, expected) in ua_cases {
+            assert_eq!(parse_client_from_ua(ua), expected, "{ua}");
+            let headers = serde_json::to_string(&[("User-Agent",ua)]).unwrap();
+            assert_eq!(client_from_headers_json(&headers), expected, "{ua}");
+        }
+        for (headers, expected) in [
+            (r#"[["user-agent","OpenAI/Python 1"],["X-Title","Hermes Agent"],["HTTP-Referer","https://hermes-agent.nousresearch.com"]]"#, "hermes"),
+            (r#"[["user-agent","OpenAI/Python 1"],["X-Title","Hermes Agent"]]"#, "OpenAI"),
+            (r#"[["user-agent","OpenAI/Python 1"],["X-Title","Hermes Agent"],["HTTP-Referer","https://hermes-agent.nousresearch.com.evil.invalid"]]"#, "OpenAI"),
+            (r#"[["User-Agent","pi/1.12.0"],["X-OpenRouter-Title","OpenClaw"],["HTTP-Referer","https://openclaw.ai"]]"#, "openclaw"),
+            (r#"[["user-agent","GithubCopilot/1.155.0"],["editor-version","aider/0.86.0"]]"#, "aider"),
+            (r#"[["user-agent","OpenAI/JS 6"],["originator","codex_cli_rs"]]"#, "codex"),
+            (r#"[["user-agent","pi/1.12.0"],["originator","codex_cli_rs"]]"#, "pi"),
+            (r#"[["user-agent","Cline/4"],["x-opencode-session","[redacted]"]]"#, "cline"),
+            (r#"[["user-agent","OpenAI/JS 6"],["x-opencode-session","[redacted]"]]"#, "OpenAI"),
+            ("invalid JSON", ""),
+        ] {
+            assert_eq!(client_from_headers_json(headers), expected, "{headers}");
+        }
+    }
+
     #[test]
     fn message_count_protocols() {
         for (standard, body, expected) in [

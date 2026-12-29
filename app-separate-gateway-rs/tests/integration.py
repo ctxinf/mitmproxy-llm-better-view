@@ -431,6 +431,44 @@ def test_host_icons():
             assert data(port,endpoint,cookie=cookie)==expected
     print("PASS host-icon CRUD, host normalization, authentication/CSRF, image validation/32KiB, legacy table and restart")
 
+def test_client_identity():
+    with tempfile.TemporaryDirectory(prefix="llmv-client-id-") as tmp:
+        db=Path(tmp)/"flows.sqlite"
+        port=free_port()
+        upstream=http.server.ThreadingHTTPServer(("127.0.0.1",0),Mock)
+        threading.Thread(target=upstream.serve_forever,daemon=True).start()
+        try:
+            with server(tmp,db,port,extra=("--no-auth",)):
+                route={"name":"client-id","upstream":f"http://127.0.0.1:{upstream.server_port}","enabled":True}
+                assert request(port,"/_admin/routes","PUT",route)[0]==204
+                cases=[
+                    ({"User-Agent":"pi/1.12.0 (linux; node/v24.24.0; x64)"},"pi"),
+                    ({"User-Agent":"claude-cli/2.1.358 (external, sdk-cli)","x-app":"cli"},"claudecode"),
+                    ({"User-Agent":"codex_cli_rs/0.180.0 (Linux 6.1; x86_64) Terminal/1","originator":"codex_cli_rs"},"codex"),
+                    ({"User-Agent":"deepseek-harness/0.4.0-rc.1 (+https://github.com/deepseek-ai/deepseek-harness) dsh-profile/sdk"},"dsh"),
+                    ({"User-Agent":"goose/1.65.0"},"goose"),
+                    ({"User-Agent":"GitHubCopilotChat/0.44.0"},"github-copilot"),
+                    ({"User-Agent":"Cline/4.1.16 ai-sdk/provider-utils/1","x-opencode-session":"synthetic"},"cline"),
+                    ({"User-Agent":"Hermes-Agent/1.0.6"},"hermes"),
+                    ({"User-Agent":"OpenAI/Python 1","HTTP-Referer":"https://hermes-agent.nousresearch.com","X-Title":"Hermes Agent"},"hermes"),
+                    ({"User-Agent":"pi/1.12.0","HTTP-Referer":"https://openclaw.ai","X-OpenRouter-Title":"OpenClaw"},"openclaw"),
+                    ({"User-Agent":"GithubCopilot/1.155.0","Editor-Version":"aider/0.86.3.dev"},"aider"),
+                    ({"User-Agent":"OpenAI/JS 6.15.0","X-Title":"Hermes Agent"},"OpenAI"),
+                    ({"User-Agent":"Anthropic/Python 1","x-opencode-session":"synthetic"},"Anthropic"),
+                    ({"User-Agent":"Mozilla/5.0 (Cline/4.1.16)"},"Mozilla"),
+                ]
+                for num,(headers,expected) in enumerate(cases):
+                    model=f"fixture-{num}"
+                    assert request(port,"/proxy/client-id/v1/chat/completions","POST",{"model":model,"messages":[]},headers=headers)[0]==201
+                    item=data(port,"/_admin/flows?model="+model)["items"][0]
+                    assert item["client"]==expected,(headers,item)
+                    detail=data(port,"/_admin/flows/"+item["id"])
+                    assert detail["client"]==expected
+                    assert dict(detail["request_headers"])["user-agent"]==headers["User-Agent"]
+        finally:
+            upstream.shutdown();upstream.server_close()
+    print("PASS declared client identities and unknown SDK fallback in list/detail")
+
 def test_default_database():
     """Renaming the executable/default directory must not lose existing data."""
     with tempfile.TemporaryDirectory(prefix="llmv-db-path-") as tmp:
@@ -519,6 +557,7 @@ def test_default_database():
 if __name__ == "__main__":
     main()
     test_default_database()
+    test_client_identity()
     test_host_icons()
     test_message_count()
     test_proxy_prefix_and_spa()

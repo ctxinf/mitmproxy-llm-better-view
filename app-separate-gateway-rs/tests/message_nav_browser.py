@@ -33,18 +33,21 @@ def run():
         content_type="application/json", request_body=json.dumps(req), response_body=json.dumps(res),
         request_headers=[], response_headers=[], model="fixture", key_id="", key_mask="",
         session="", session_source="", req_bytes=2, res_bytes=5, error=None,
+        message_count=12, client="codex",
     )
+    pi = {**flow, "id": "64f0741b-79ab-4600-873d-745d59059a96", "client": "pi", "message_count": 4}
+    unknown = {**flow, "id": "64f0741b-79ab-4600-873d-745d59059a97", "client": "fixture-cli", "message_count": 0}
 
     def serve(route):
         path = urlparse(route.request.url).path
         if path.startswith("/_admin/"):
             key = path.removeprefix("/_admin/")
             responses = {
-                "flows": {"items": [flow], "total": 1},
+                "flows": {"items": [flow, pi, unknown], "total": 3},
                 "routes": [dict(name="sample", upstream="https://example.test", enabled=True)],
                 "settings": dict(proxy_prefix="/proxy", gap_minutes=1, auth_enabled=False,
                                  capture_bytes=100, max_request_bytes=100),
-                "facets": dict(standards=[["openai-response", 1]], hosts=[], models=[], keys=[]),
+                "facets": dict(standards=[["openai-response", 3]], hosts=[], models=[], keys=[]),
                 "session": dict(authenticated=True, auth_enabled=False),
                 f"flows/{FLOW_ID}": flow,
             }
@@ -61,12 +64,37 @@ def run():
         for width in (1280, 390):
             page = browser.new_page(viewport={"width": width, "height": 800}, permissions=["clipboard-read", "clipboard-write"])
             page.route("**/*", serve)
+            page.add_init_script("""if (!localStorage.getItem("llmv:v7:displayLayout"))
+              localStorage.setItem("llmv:v7:displayLayout", JSON.stringify({
+                line1:["client","message_count","host"],line2:[],
+                enabled:{client:true,message_count:true,host:true,model:false,ago:false}
+              }));""")
             for direction in ("request", "response"):
                 page.goto(f"{ORIGIN}/flows/{FLOW_ID}/{direction}")
                 nav = page.get_by_role("navigation", name="Message quick jump")
                 box = page.locator(".llm-msg .llm-smart-viewer__body").nth(2)
-                box.evaluate("(el) => el.scrollIntoView({block: 'start'})", timeout=5000)
+                if width == 1280 and direction == "request":
+                    for client, label in [("codex","Codex"),("pi","Pi")]:
+                        icon = page.locator(f'.cf-client-icon[title="Client: {label}"] img')
+                        expect(icon).to_be_visible()
+                        expect(icon).to_have_attribute("src", f"/icons/client-tools/{client}.svg")
+                        assert icon.evaluate("img => img.complete && img.naturalWidth > 0")
+                    unknown_badge = page.locator('.cf-client-badge[title="Client: fixture-cli"]')
+                    expect(unknown_badge).to_have_text("fixture-cli")
+                    count_badge = page.locator(".cf-client-badge.cf-flow-row__message-count").first
+                    expect(count_badge).to_have_text("12")
+                    assert count_badge.evaluate("""badge => {
+                      const a=getComputedStyle(badge), b=getComputedStyle(document.querySelector('.cf-client-badge[title="Client: fixture-cli"]'));
+                      return ["border","borderRadius","backgroundColor","fontSize","fontWeight","height"].every(key=>a[key]===b[key]);
+                    }""")
+                box.evaluate("(el) => el.scrollIntoView({block: 'center'})", timeout=5000)
                 expect(nav).to_be_visible()
+                nav_width = nav.bounding_box()["width"]
+                assert 24 <= nav_width <= 35, (width, direction, nav_width)
+                gutter = page.locator(".cf-visual-stage").bounding_box()["width"] - page.locator(".cf-visual-content").bounding_box()["width"]
+                assert gutter <= 37, (width, direction, gutter)
+                print(f"{width}px {direction}: nav {nav_width:.1f}px, content gutter {gutter:.1f}px", flush=True)
+                expect(nav.get_by_role("button", name="Jump to Messages section (12)")).to_be_visible()
                 # Force RAW if heuristic interpreted this text as Markdown.
                 if not box.get_by_role("button", name="Toggle line wrap").count():
                     box.locator("xpath=ancestor::article[@data-nav-msg]").get_by_role(
@@ -86,6 +114,9 @@ def run():
                       const r = b.getBoundingClientRect();
                       return b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
                     }"""), (width, direction, control)
+                if screenshot_dir := os.getenv("GATEWAY_UI_TEST_SCREENSHOT_DIR"):
+                    copy.hover()
+                    page.screenshot(path=str(Path(screenshot_dir) / f"nav-{width}-{direction}.png"))
                 wrap.click()
                 expect(box.locator("pre")).not_to_have_class("llm-code-pre is-wrap")
                 copy.click()
@@ -101,6 +132,12 @@ def run():
                   const el = [...document.querySelectorAll('[data-nav-msg]')].find(x=>x.dataset.navMsg===idx);
                   return el && el.getBoundingClientRect().top >= -10 && el.getBoundingClientRect().top < 160;
                 }""", arg=label[1:])
+                assert abs(nav.bounding_box()["width"] - nav_width) < 1
+                nav.get_by_role("button", name="Jump to Messages section (12)").click()
+                page.wait_for_function("""section => {
+                  const el = document.querySelector('[data-nav-section="' + section + '"]');
+                  return el && el.getBoundingClientRect().top >= -10 && el.getBoundingClientRect().top < 160;
+                }""", arg="Input" if direction == "request" else "Output")
             # Disabled nav and fewer than two messages must release the gutter.
             page.evaluate('localStorage.setItem("llmv:showFloatNav", "false")')
             page.reload()

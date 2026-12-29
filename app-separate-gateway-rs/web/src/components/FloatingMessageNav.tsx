@@ -87,6 +87,11 @@ export function FloatingMessageNav({ watchKey, contentRef }: {
 
   const slots = useMemo(() => buildWindowedSlots(entries, curPos), [entries, curPos]);
 
+  const labelWidth = useMemo(
+    () => entries.reduce((width, e) => Math.max(width, e.index.length + 1), 2),
+    [entries],
+  );
+
   if (entries.length < 2) return null;
 
   const scrollToMessagesTop = () => {
@@ -101,14 +106,16 @@ export function FloatingMessageNav({ watchKey, contentRef }: {
 
   return (
     <nav className={`cf-float-nav ${visible ? "" : "is-inactive"}`}
-      aria-label="Message quick jump">
+      aria-label="Message quick jump"
+      style={{ width: `max(24px, calc(${labelWidth}ch + 6px))` }}>
       <button
         type="button"
         className="cf-float-nav__head"
-        title="Jump to Messages section"
+        title={`Messages (${entries.length}) · Jump to section top`}
+        aria-label={`Jump to Messages section (${entries.length})`}
         onClick={scrollToMessagesTop}
       >
-        Messages ({entries.length})
+        <span aria-hidden="true">↑</span>
       </button>
       <div className="cf-float-nav__list">
         {slots.map((slot) =>

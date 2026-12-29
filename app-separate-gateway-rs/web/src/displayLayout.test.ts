@@ -87,8 +87,9 @@ test("rendered flow rows show Method and Path independently and on assigned line
   assert.match(markup(false, true), /class="cf-flow-row__path"[^>]*>\/api\/v1\/chat<\/span>/);
   assert.match(markup(true, true), /cf-flow-row__top[\s\S]*class="cf-method"[\s\S]*cf-flow-row__line2[\s\S]*class="cf-flow-row__path"/);
   assert.doesNotMatch(markup(false, false), /cf-flow-row__message-count/);
-  assert.match(markup(false, false, true, 7), /title="Message count: 7 items in request\.messages; not conversation turns"[^>]*>\[7\]<\/span>/);
-  assert.match(markup(false, false, true, 0, "gemini"), /Message count: 0 items in request\.contents[^>]*>\[0\]<\/span>/);
-  assert.match(markup(false, false, true, 1, "openai-response"), /Message count: 1 item in request\.input[^>]*>\[1\]<\/span>/);
+  assert.match(markup(false, false, true, 7), /class="cf-client-badge cf-flow-row__message-count"/);
+  assert.match(markup(false, false, true, 7), /title="Message count: 7 items in request\.messages; not conversation turns"[^>]*>7<\/span>/);
+  assert.match(markup(false, false, true, 0, "gemini"), /Message count: 0 items in request\.contents[^>]*>0<\/span>/);
+  assert.match(markup(false, false, true, 1, "openai-response"), /Message count: 1 item in request\.input[^>]*>1<\/span>/);
   assert.doesNotMatch(markup(false, false, true, null), /cf-flow-row__message-count/);
 });

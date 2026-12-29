@@ -391,8 +391,8 @@ export function FlowListPane({
         const source = flow.standard === "gemini" ? "contents" : flow.standard === "openai-response" ? "input" : "messages";
         const title = `Message count: ${count} ${count === 1 ? "item" : "items"} in request.${source}${source === "input" ? " (single string = 1)" : ""}; not conversation turns`;
         return (
-          <span key="message_count" className="cf-flow-row__message-count cf-tabular" title={title} aria-label={title}>
-            [{count}]
+          <span key="message_count" className="cf-client-badge cf-flow-row__message-count" title={title} aria-label={title}>
+            {count}
           </span>
         );
       }
