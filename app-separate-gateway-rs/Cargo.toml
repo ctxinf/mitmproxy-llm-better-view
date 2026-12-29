@@ -1,6 +1,6 @@
 [package]
 name = "llm-better-view-gateway"
-version = "0.2.2"
+version = "0.3.0"
 edition = "2024"
 license = "GPL-3.0-only"
 description = "Standalone HTTP reverse proxy and SQLite LLM traffic viewer"
@@ -11,6 +11,7 @@ argon2 = "0.5"
 async-stream = "0.3"
 axum = "0.8"
 axum-server = { version = "0.7", features = ["tls-rustls-no-provider"] }
+base64 = "0.22"
 bytes = "1"
 clap = { version = "4", features = ["derive", "env"] }
 futures-util = "0.3"
@@ -19,6 +20,7 @@ hmac = "0.12"
 mime_guess = "2"
 rand = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+roxmltree = "0.21"
 rpassword = "7"
 rusqlite = { version = "0.32", features = ["bundled"] }
 rust-embed = { version = "8", features = ["debug-embed"] }

@@ -1,8 +1,10 @@
+use crate::host_icons::HostIcon;
 use crate::classify::{Metadata, captured_message_count, client_from_headers_json, fingerprint};
 use anyhow::{Context, Result, anyhow, bail};
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter, types::Value as SqlValue};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     path::Path,
     sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
@@ -196,6 +198,7 @@ impl Db {
         c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;
             CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY,v TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS routes(name TEXT PRIMARY KEY,upstream TEXT NOT NULL,enabled INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS host_icons(host TEXT PRIMARY KEY, icon TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,expires INTEGER NOT NULL,created INTEGER NOT NULL DEFAULT 0,refreshed INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS flows(
             id TEXT PRIMARY KEY, started INTEGER NOT NULL, finished INTEGER, route TEXT NOT NULL, host TEXT NOT NULL, method TEXT NOT NULL,path TEXT NOT NULL,
@@ -301,6 +304,37 @@ impl Db {
             .transpose()?
             .unwrap_or_default())
     }
+    pub async fn host_icons(&self) -> Result<BTreeMap<String, HostIcon>> {
+        self.call(|c| {
+            let mut stmt = c.prepare("SELECT host,icon FROM host_icons ORDER BY host")?;
+            let mut rows = stmt.query([])?;
+            let mut icons = BTreeMap::new();
+            while let Some(row) = rows.next()? {
+                let host: String = row.get(0)?;
+                let raw: String = row.get(1)?;
+                icons.insert(host, serde_json::from_str(&raw)?);
+            }
+            Ok(icons)
+        }).await
+    }
+
+    pub async fn save_host_icon(&self, host: String, icon: HostIcon) -> Result<()> {
+        self.call(move |c| {
+            c.execute(
+                "INSERT INTO host_icons(host,icon) VALUES(?,?) ON CONFLICT(host) DO UPDATE SET icon=excluded.icon",
+                params![host,serde_json::to_string(&icon)?],
+            )?;
+            Ok(())
+        }).await
+    }
+
+    pub async fn delete_host_icon(&self, host: String) -> Result<()> {
+        self.call(move |c| {
+            c.execute("DELETE FROM host_icons WHERE host=?", [host])?;
+            Ok(())
+        }).await
+    }
+
     pub async fn routes(&self) -> Result<Vec<Route>> {
         self.call(|c| {
             let mut s = c.prepare("SELECT name,upstream,enabled FROM routes ORDER BY name")?;

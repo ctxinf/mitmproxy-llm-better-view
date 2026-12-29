@@ -1,4 +1,5 @@
 """Run the actual embedded binary against local synthetic HTTP and SSE upstreams."""
+import base64
 import contextlib
 import http.client
 import http.server
@@ -367,6 +368,69 @@ def test_message_count():
             upstream.shutdown();upstream.server_close()
     print("PASS protocol message counts, null/zero, full-before-truncation and historical migration")
 
+def test_host_icons():
+    with tempfile.TemporaryDirectory(prefix="llmv-host-icons-") as tmp:
+        db=Path(tmp)/"flows.sqlite"
+        port=free_port()
+        # Existing database lacking the new table; preserve the rest of its data.
+        with server(tmp,db,port,password=PASSWORD):
+            pass
+        with sqlite3.connect(db) as conn:
+            conn.execute("DROP TABLE host_icons")
+        svg=lambda text: {"kind":"upload","mime":"image/svg+xml","data":base64.b64encode(text.encode()).decode()}
+        png={"kind":"upload","mime":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5OwAAAAASUVORK5CYII="}
+        builtin={"kind":"builtin","id":"openai"}
+        endpoint="/_admin/host-icons"
+        hostpath=lambda host: endpoint+"/"+urllib.parse.quote(host,safe="")
+        with server(tmp,db,port):
+            assert request(port,endpoint)[0]==401
+            assert request(port,hostpath("example.com"),"PUT",builtin)[0]==401
+            assert request(port,hostpath("example.com"),"DELETE")[0]==401
+            status,headers,_=request(port,"/_admin/login","POST",{"password":PASSWORD})
+            assert status==200
+            cookie=(headers.get("set-cookie") or headers.get("Set-Cookie")).split(";",1)[0]
+            assert data(port,endpoint,cookie=cookie)=={}
+            assert request(port,hostpath("example.com"),"PUT",builtin,cookie,{"Origin":"https://untrusted.test"})[0]==403
+            assert request(port,hostpath("Example.COM."),"PUT",builtin,cookie)[0]==204
+            assert request(port,hostpath("[2001:0DB8::1]"),"PUT",png,cookie)[0]==204
+            assert request(port,hostpath("example.com"),"DELETE",cookie=cookie,headers={"Origin":"https://untrusted.test"})[0]==403
+            assert data(port,endpoint,cookie=cookie)=={"example.com":builtin,"[2001:db8::1]":png}
+            for host in ("example.com:443","https://example.com","bad..example","x@y","example.com/path","[::1]:80"):
+                assert request(port,hostpath(host),"PUT",builtin,cookie)[0]==400,host
+            for icon in (
+                {"kind":"builtin","id":"../evil"}, {"kind":"builtin","id":"https://example.org/a.svg"}, {"kind":"builtin","id":"not-a-brand"},
+                {"kind":"upload","mime":"text/html","data":"PHNjcmlwdD4="},
+                {"kind":"upload","mime":"image/png","data":"dGVzdA=="},
+                {"kind":"upload","mime":"image/jpeg","data":"invalid!"},
+                svg("<svg><script>alert(1)</script></svg>"),
+                svg('<svg><path onload="x"/></svg>'),
+                svg('<svg><foreignObject/></svg>'),
+                svg('<svg><use href="https://example.org/icon.svg"/></svg>'),
+                svg('<svg><path fill="url(https://example.org/icon.svg)"/></svg>'),
+                svg("<svg/>"+" "*(32768-len("<svg/>")+1)),
+            ):
+                assert request(port,hostpath("example.com"),"PUT",icon,cookie)[0]==400,icon["kind"]
+            assert data(port,endpoint,cookie=cookie)["example.com"]==builtin
+            exact=svg("<svg/>"+" "*(32768-len("<svg/>")))
+            assert request(port,hostpath("exact-limit.example"),"PUT",exact,cookie)[0]==204
+            good_svg=svg('<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0L2 2"/></svg>')
+            assert request(port,hostpath("EXAMPLE.COM"),"PUT",good_svg,cookie)[0]==204
+            assert data(port,endpoint,cookie=cookie)["example.com"]==good_svg
+        with server(tmp,db,port):
+            status,headers,_=request(port,"/_admin/login","POST",{"password":PASSWORD})
+            cookie=(headers.get("set-cookie") or headers.get("Set-Cookie")).split(";",1)[0]
+            expected={"example.com":good_svg,"[2001:db8::1]":png,"exact-limit.example":exact}
+            assert data(port,endpoint,cookie=cookie)==expected
+            assert request(port,hostpath("EXAMPLE.COM."),"DELETE",cookie=cookie)[0]==204
+            assert request(port,hostpath("EXAMPLE.COM."),"DELETE",cookie=cookie)[0]==204
+            del expected["example.com"]
+            assert data(port,endpoint,cookie=cookie)==expected
+        with server(tmp,db,port):
+            status,headers,_=request(port,"/_admin/login","POST",{"password":PASSWORD})
+            cookie=(headers.get("set-cookie") or headers.get("Set-Cookie")).split(";",1)[0]
+            assert data(port,endpoint,cookie=cookie)==expected
+    print("PASS host-icon CRUD, host normalization, authentication/CSRF, image validation/32KiB, legacy table and restart")
+
 def test_default_database():
     """Renaming the executable/default directory must not lose existing data."""
     with tempfile.TemporaryDirectory(prefix="llmv-db-path-") as tmp:
@@ -455,6 +519,7 @@ def test_default_database():
 if __name__ == "__main__":
     main()
     test_default_database()
+    test_host_icons()
     test_message_count()
     test_proxy_prefix_and_spa()
     from relay_compat import run as verify_relays

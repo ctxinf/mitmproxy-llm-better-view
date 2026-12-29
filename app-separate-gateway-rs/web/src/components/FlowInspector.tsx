@@ -7,6 +7,7 @@ import { buildRouteMapping, flowStatusClass } from "./FlowListPane";
 import { FloatingMessageNav } from "./FloatingMessageNav";
 import { HttpDevToolsView } from "./HttpDevToolsView";
 import { ProviderIcon } from "./ProviderIcon";
+import type { HostIcons } from "../hostIcons";
 import { LlmVisualizer } from "./llm/LlmVisualizer";
 
 import { flowHref, type HttpSubTab, type InspectorTab } from "../navigation";
@@ -17,7 +18,9 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
 }
 
-function extractSummary(
+export type SummaryPart = { label: string; value: string | number };
+
+export function extractSummary(
   standard: Standard,
   reqData: unknown,
   resData: unknown,
@@ -27,21 +30,23 @@ function extractSummary(
   const req = reqData && typeof reqData === "object" ? (reqData as Record<string, unknown>) : null;
   const res = resData && typeof resData === "object" ? (resData as Record<string, unknown>) : null;
 
+  const meta = res?.meta && typeof res.meta === "object" ? res.meta as Record<string, unknown> : null;
+  const eventCount = sseEvents || (typeof meta?.event_count === "number" ? meta.event_count : 0);
   const model =
     (typeof req?.model === "string" && req.model) ||
     (typeof res?.model === "string" && res.model) ||
     fallbackModel;
 
-  const reqParts: string[] = [];
-  const resParts: string[] = [];
+  const reqParts: SummaryPart[] = [];
+  const resParts: SummaryPart[] = [];
 
   if (standard === "openai") {
     if (req) {
       const msgs = Array.isArray(req.messages) ? req.messages.length : 0;
       const tools = Array.isArray(req.tools) ? req.tools.length : 0;
-      reqParts.push(`${msgs} messages`);
-      if (tools > 0) reqParts.push(`${tools} tools`);
-      reqParts.push(`stream: ${req.stream ? "true" : "false"}`);
+      reqParts.push({ label: "Messages", value: msgs });
+      if (tools > 0) reqParts.push({ label: "Tools", value: tools });
+      reqParts.push({ label: "Stream", value: req.stream ? "true" : "false" });
     }
     if (res) {
       const choices = Array.isArray(res.choices) ? res.choices : [];
@@ -54,19 +59,19 @@ function extractSummary(
             .filter((x): x is string => typeof x === "string" && x.length > 0),
         ),
       ].join(", ");
-      resParts.push(`${choices.length} choices`);
-      if (tokens > 0) resParts.push(`${tokens.toLocaleString()} tokens`);
-      if (finish) resParts.push(finish);
-      if (sseEvents > 0) resParts.push(`${sseEvents} SSE events`);
+      resParts.push({ label: "Choices", value: choices.length });
+      if (tokens > 0) resParts.push({ label: "Tokens", value: tokens.toLocaleString() });
+      if (finish) resParts.push({ label: "Finish", value: finish });
+      if (eventCount > 0) resParts.push({ label: "SSE events", value: eventCount });
     }
   } else if (standard === "openai-response") {
     if (req) {
       const input = req.input;
       const count = Array.isArray(input) ? input.length : input ? 1 : 0;
       const tools = Array.isArray(req.tools) ? req.tools.length : 0;
-      reqParts.push(`${count} inputs`);
-      if (tools > 0) reqParts.push(`${tools} tools`);
-      reqParts.push(`stream: ${req.stream ? "true" : "false"}`);
+      reqParts.push({ label: "Inputs", value: count });
+      if (tools > 0) reqParts.push({ label: "Tools", value: tools });
+      reqParts.push({ label: "Stream", value: req.stream ? "true" : "false" });
     }
     if (res) {
       const target = (res.response && typeof res.response === "object"
@@ -76,18 +81,18 @@ function extractSummary(
       const usage = target.usage as Record<string, unknown> | undefined;
       const tokens = typeof usage?.total_tokens === "number" ? usage.total_tokens : 0;
       const status = typeof target.status === "string" ? target.status : "";
-      if (output > 0) resParts.push(`${output} outputs`);
-      if (tokens > 0) resParts.push(`${tokens.toLocaleString()} tokens`);
-      if (status) resParts.push(status);
-      if (sseEvents > 0) resParts.push(`${sseEvents} SSE events`);
+      if (output > 0) resParts.push({ label: "Outputs", value: output });
+      if (tokens > 0) resParts.push({ label: "Tokens", value: tokens.toLocaleString() });
+      if (status) resParts.push({ label: "Status", value: status });
+      if (eventCount > 0) resParts.push({ label: "SSE events", value: eventCount });
     }
   } else if (standard === "claude") {
     if (req) {
       const msgs = Array.isArray(req.messages) ? req.messages.length : 0;
       const tools = Array.isArray(req.tools) ? req.tools.length : 0;
-      reqParts.push(`${msgs} messages`);
-      if (tools > 0) reqParts.push(`${tools} tools`);
-      reqParts.push(`stream: ${req.stream ? "true" : "false"}`);
+      reqParts.push({ label: "Messages", value: msgs });
+      if (tools > 0) reqParts.push({ label: "Tools", value: tools });
+      reqParts.push({ label: "Stream", value: req.stream ? "true" : "false" });
     }
     if (res) {
       const content = Array.isArray(res.content) ? res.content.length : 0;
@@ -96,10 +101,10 @@ function extractSummary(
         (typeof usage?.input_tokens === "number" ? usage.input_tokens : 0) +
         (typeof usage?.output_tokens === "number" ? usage.output_tokens : 0);
       const stop = typeof res.stop_reason === "string" ? res.stop_reason : "";
-      if (content > 0) resParts.push(`${content} blocks`);
-      if (total > 0) resParts.push(`${total.toLocaleString()} tokens`);
-      if (stop) resParts.push(stop);
-      if (sseEvents > 0) resParts.push(`${sseEvents} SSE events`);
+      if (content > 0) resParts.push({ label: "Blocks", value: content });
+      if (total > 0) resParts.push({ label: "Tokens", value: total.toLocaleString() });
+      if (stop) resParts.push({ label: "Stop reason", value: stop });
+      if (eventCount > 0) resParts.push({ label: "SSE events", value: eventCount });
     }
   } else if (standard === "gemini") {
     if (req) {
@@ -108,8 +113,8 @@ function extractSummary(
         : req) as Record<string, unknown>;
       const contents = Array.isArray(inner.contents) ? inner.contents.length : 0;
       const tools = Array.isArray(inner.tools) ? inner.tools.length : 0;
-      reqParts.push(`${contents} contents`);
-      if (tools > 0) reqParts.push(`${tools} tools`);
+      reqParts.push({ label: "Contents", value: contents });
+      if (tools > 0) reqParts.push({ label: "Tools", value: tools });
     }
     if (res) {
       const inner = (res.response && typeof res.response === "object"
@@ -125,10 +130,10 @@ function extractSummary(
             .filter((x): x is string => typeof x === "string" && x.length > 0),
         ),
       ].join(", ");
-      resParts.push(`${candidates.length} candidates`);
-      if (total > 0) resParts.push(`${total.toLocaleString()} tokens`);
-      if (finish) resParts.push(finish);
-      if (sseEvents > 0) resParts.push(`${sseEvents} SSE events`);
+      resParts.push({ label: "Candidates", value: candidates.length });
+      if (total > 0) resParts.push({ label: "Tokens", value: total.toLocaleString() });
+      if (finish) resParts.push({ label: "Finish", value: finish });
+      if (eventCount > 0) resParts.push({ label: "SSE events", value: eventCount });
     }
   }
 
@@ -147,7 +152,7 @@ export function FlowInspector({
   flow,
   routeMap,
   showFloatNav = true,
-  activeTab, httpSubTab, onTabChange, proxyPrefix,
+  activeTab, httpSubTab, onTabChange, proxyPrefix, hostIcons,
   onDelete,
 }: {
   flow: Detail;
@@ -157,6 +162,7 @@ export function FlowInspector({
   httpSubTab: HttpSubTab;
   onTabChange: (tab: InspectorTab, subTab?: HttpSubTab) => void;
   proxyPrefix: string;
+  hostIcons?: HostIcons;
   onDelete: (id: string) => void;
 }) {
 
@@ -240,7 +246,7 @@ export function FlowInspector({
             title={`Protocol: ${labels[effectiveStandard]}${overrideStandard ? " (manual override)" : " (auto)"} — Click to switch`}
             onClick={() => setProtocolModalOpen(true)}
           >
-            <ProviderIcon standard={effectiveStandard} size={16} />
+            <ProviderIcon standard={effectiveStandard} size={16} host={flow.host} hostIcons={hostIcons} />
           </button>
 
           <div className="cf-inspector__endpoint" title={mapping.summary}>
@@ -277,46 +283,21 @@ export function FlowInspector({
             {formatDateTime(flow.started)}
           </span>
 
-          {(summary.model || summary.reqParts.length > 0 || summary.resParts.length > 0) && (
-            <span className="cf-summary-sep" aria-hidden="true">|</span>
-          )}
-
-          {summary.model && (
-            <span className="cf-summary-model">
-              <span className="cf-muted">model</span>
-              <code className="cf-code">{summary.model}</code>
+          {[
+            ...(summary.model ? [{ label: "Model", value: summary.model }] : []),
+            ...summary.reqParts,
+            ...summary.resParts,
+          ].map(part => (
+            <span key={part.label} className="cf-summary-field">
+              <span className="cf-summary-field__label">{part.label}</span>
+              <span className={`cf-summary-field__value ${part.label === "Model" ? "cf-mono" : "cf-tabular"}`} title={String(part.value)}>{part.value}</span>
             </span>
-          )}
-
-          {summary.reqParts.length > 0 && (
-            <span className="cf-summary-group">
-              {summary.reqParts.map((part, i) => (
-                <span key={part} className="cf-summary-item">
-                  {i > 0 && <span className="cf-dot" aria-hidden="true" />}
-                  <span>{part}</span>
-                </span>
-              ))}
-            </span>
-          )}
-
-          {summary.reqParts.length > 0 && summary.resParts.length > 0 && (
-            <span className="cf-summary-sep" aria-hidden="true">|</span>
-          )}
-
-          {summary.resParts.length > 0 && (
-            <span className="cf-summary-group">
-              {summary.resParts.map((part, i) => (
-                <span key={part} className="cf-summary-item">
-                  {i > 0 && <span className="cf-dot" aria-hidden="true" />}
-                  <span>{part}</span>
-                </span>
-              ))}
-            </span>
-          )}
+          ))}
 
           {flow.key_mask && (
-            <span className="cf-summary-key cf-mono" title="Masked API key">
-              {flow.key_mask}
+            <span className="cf-summary-field cf-summary-key" title="Masked API key">
+              <span className="cf-summary-field__label">API key</span>
+              <span className="cf-summary-field__value cf-mono">{flow.key_mask}</span>
             </span>
           )}
         </div>

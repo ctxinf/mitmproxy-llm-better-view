@@ -15,6 +15,7 @@ import { formatAdaptiveTimestamp, formatDateTime, relativeTime } from "../groupi
 import { useLocalStorageState } from "../hooks";
 import { ClientBadge } from "./ClientBadge";
 import { ProviderIcon } from "./ProviderIcon";
+import type { HostIcons } from "../hostIcons";
 import { RoleBadge } from "./llm/shared/RoleBadge";
 
 type TimePreset = "all" | "15m" | "1h" | "24h" | "3d" | "7d" | "30d" | "range";
@@ -203,6 +204,7 @@ export function FlowListPane({
   width,
   routeMap,
   proxyPrefix,
+  hostIcons,
   onSelect,
   onOffsetChange,
 }: {
@@ -238,6 +240,7 @@ export function FlowListPane({
   width: number;
   routeMap: Map<string, Route>;
   proxyPrefix: string;
+  hostIcons?: HostIcons;
   onSelect: (id: string) => void;
   onOffsetChange: (offset: number) => void;
 }) {
@@ -351,7 +354,7 @@ export function FlowListPane({
       case "icon":
         return (
           <span key="icon" className="cf-flow-row__icon" title={mapping.summary}>
-            <ProviderIcon standard={flow.standard} size={14} />
+            <ProviderIcon standard={flow.standard} size={14} host={flow.host} hostIcons={hostIcons} />
           </span>
         );
       case "client":
@@ -441,7 +444,7 @@ export function FlowListPane({
                     title={`${mapping.summary}\n${flow.host} · ${flow.model || ""} · ${flow.status ?? "…"} · ${formatDuration(flow)}`}
                     onClick={() => onSelect(flow.id)}
                   >
-                    <ProviderIcon standard={flow.standard} size={15} />
+                    <ProviderIcon standard={flow.standard} size={15} host={flow.host} hostIcons={hostIcons} />
                   </button>
                 );
               }),

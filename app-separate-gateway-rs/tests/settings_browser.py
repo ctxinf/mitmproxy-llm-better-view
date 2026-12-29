@@ -53,9 +53,12 @@ with sync_playwright() as p:
         old_url = BASE + old + "/" + NAME
         upstream_btn = row.get_by_role("button", name="Copy upstream URL: " + UPSTREAM)
         old_btn = row.get_by_role("button", name="Copy client base URL: " + old_url)
-        expect(upstream_btn.locator("code")).to_have_text(UPSTREAM)
-        expect(old_btn.locator("code")).to_have_text(old_url)
-        assert not row.locator(".cf-rp-row__status").inner_text().strip().endswith(".")
+        expect(upstream_btn.locator("code")).to_have_text(UPSTREAM + "/**")
+        expect(old_btn.locator("code")).to_have_text(old_url + "/**")
+        status = row.locator(".cf-rp-row__status")
+        assert status.locator("code").all_text_contents() == [old_url + "/**", UPSTREAM + "/**"]
+        assert "=>" in status.inner_text()
+        assert not status.inner_text().strip().endswith(".")
         upstream_btn.click()
         expect(page.get_by_text("Upstream URL copied", exact=True)).to_be_visible()
         assert page.evaluate("navigator.clipboard.readText()") == UPSTREAM
@@ -81,7 +84,7 @@ with sync_playwright() as p:
         expect(save).to_be_disabled()
         new_url = BASE + new + "/" + NAME
         new_btn = row.get_by_role("button", name="Copy client base URL: " + new_url)
-        expect(new_btn.locator("code")).to_have_text(new_url)
+        expect(new_btn.locator("code")).to_have_text(new_url + "/**")
         expect(capture).to_have_value(draft)
         persisted = ensure(request.get(BASE + "/_admin/settings")).json()
         assert persisted["proxy_prefix"] == new

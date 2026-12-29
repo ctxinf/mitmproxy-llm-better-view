@@ -26,6 +26,7 @@ import { TopToolbar } from "./components/TopToolbar";
 import { VersionBadge } from "./components/VersionBadge";
 
 import { flowHref, readLocation } from "./navigation";
+import { EMPTY_HOST_ICONS, type HostIcons } from "./hostIcons";
 import { migrateDisplayLayout } from "./displayLayout";
 
 const PAGE_SIZE = 100;
@@ -55,6 +56,12 @@ function App() {
   const [data, setData] = useState<FlowList>({ items: [], total: 0 });
   const [facets, setFacets] = useState<Facets>(EMPTY_FACETS);
   const [routes, setRoutes] = useState<Route[]>([]);
+  const [hostIcons, setHostIcons] = useState<HostIcons>(EMPTY_HOST_ICONS);
+  const hostIconRevision = useRef(0);
+  const applyHostIcons = useCallback((next: HostIcons) => {
+    hostIconRevision.current += 1;
+    setHostIcons(next);
+  }, []);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [detailError, setDetailError] = useState<{id:string; message:string} | null>(null);
   const [globalCount, setGlobalCount] = useState<number | null>(null);
@@ -100,6 +107,26 @@ function App() {
   useEffect(() => {
     refreshSession();
   }, [refreshSession]);
+
+  // Host icons are separate from the hot polling path; only refresh on login,
+  // navigation back to the app, or explicit settings edits.
+  useEffect(() => {
+    if (!session?.authenticated) {
+      applyHostIcons(EMPTY_HOST_ICONS);
+      return;
+    }
+    let disposed = false;
+    const load = () => {
+      const revision = ++hostIconRevision.current;
+      return api<HostIcons>("/host-icons").then(icons => {
+        if (!disposed && revision === hostIconRevision.current) setHostIcons(icons);
+      }).catch(() => { /* preserve fallback icons when read is unavailable */ });
+    };
+    void load();
+    const onVisibility = () => { if (document.visibilityState === "visible") void load(); };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => { disposed = true; document.removeEventListener("visibilitychange", onVisibility); };
+  }, [session?.authenticated, applyHostIcons]);
 
   const handleLogout = async () => {
     await api("/logout", { method: "POST" });
@@ -322,6 +349,7 @@ function App() {
             <FlowListPane
               groups={groups}
               proxyPrefix={proxyPrefix}
+              hostIcons={hostIcons}
               total={data.total}
               offset={offset}
               pageSize={PAGE_SIZE}
@@ -392,6 +420,7 @@ function App() {
                   httpSubTab={location.httpSubTab}
                   onTabChange={(next, subTab) => navigate(flowHref(selectedId, next, subTab))}
                   proxyPrefix={proxyPrefix}
+                  hostIcons={hostIcons}
                   routeMap={routeMap}
                   showFloatNav={showFloatNav}
                   onDelete={handleDelete}
@@ -436,6 +465,8 @@ function App() {
         <SettingsView
           showBrand={showBrand}
           onShowBrandChange={setShowBrand}
+          hostIcons={hostIcons}
+          onHostIconsChange={applyHostIcons}
           authEnabled={session.auth_enabled}
           pollSeconds={pollSeconds}
           onPollSecondsChange={setPollSeconds}

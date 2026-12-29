@@ -4,6 +4,8 @@ import { formatDateTime } from "../grouping";
 import { copyText, notify } from "../hooks";
 import type { Route, Settings, SystemInfo } from "../types";
 import { Switch } from "./Switch";
+import { HostIconSettings } from "./HostIconSettings";
+import type { HostIcons } from "../hostIcons";
 import { formatBuildTime } from "./VersionBadge";
 
 type Scheme = "https" | "http";
@@ -159,7 +161,7 @@ function CopyRouteUrl({ url, kind }: { url: string; kind: "upstream" | "base" })
       aria-label={`Copy ${label}: ${url}`}
       onClick={() => copyText(url, kind === "upstream" ? "Upstream URL copied" : "Base URL copied")}
     >
-      <code>{url}</code>
+      <code>{url.replace(/\/+$/, "")}/**</code>
     </button>
   );
 }
@@ -172,6 +174,8 @@ export function SettingsView({
   onShowFloatNavChange,
   showBrand,
   onShowBrandChange,
+  hostIcons,
+  onHostIconsChange,
   targetSection,
   onTargetHandled,
   onSaved,
@@ -184,6 +188,8 @@ export function SettingsView({
   onShowFloatNavChange: (v: boolean) => void;
   showBrand: boolean;
   onShowBrandChange: (v: boolean) => void;
+  hostIcons: HostIcons;
+  onHostIconsChange: (icons: HostIcons) => void;
   targetSection?: string | null;
   onTargetHandled?: () => void;
   onSaved: () => void;
@@ -680,27 +686,12 @@ export function SettingsView({
 
                   {row.error ? (
                     <div className="cf-rp-row__status is-error">{row.error}</div>
-                  ) : isSaved && row.enabled ? (
-                    <div className="cf-rp-row__status cf-rp-row__status--urls is-active">
-                      <span className="cf-rp-urlgroup">
-                        <span>Reverse proxy to</span>
-                        <CopyRouteUrl url={row.savedUpstream} kind="upstream" />
-                      </span>
-                      <span className="cf-rp-urlgroup">
-                        <span>listening at</span>
-                        <CopyRouteUrl url={baseUrl} kind="base" />
-                      </span>
-                    </div>
                   ) : isSaved ? (
-                    <div className="cf-rp-row__status cf-rp-row__status--urls is-disabled">
-                      <span className="cf-rp-urlgroup">
-                        <span>Reverse proxy to</span>
-                        <CopyRouteUrl url={row.savedUpstream} kind="upstream" />
-                      </span>
-                      <span className="cf-rp-urlgroup">
-                        <span>disabled · Base URL</span>
-                        <CopyRouteUrl url={baseUrl} kind="base" />
-                      </span>
+                    <div className={`cf-rp-row__status cf-rp-row__status--urls ${row.enabled ? "is-active" : "is-disabled"}`}>
+                      <CopyRouteUrl url={baseUrl} kind="base" />
+                      <span aria-label="forwards to">=&gt;</span>
+                      <CopyRouteUrl url={row.savedUpstream} kind="upstream" />
+                      {!row.enabled && <span>(disabled)</span>}
                     </div>
                   ) : (
                     <div className="cf-rp-row__status is-disabled">
@@ -863,6 +854,8 @@ export function SettingsView({
           </div>
 
           <div className="cf-kv-flat">
+            <HostIconSettings routes={rows.flatMap(row => row.savedName && row.savedUpstream ? [{upstream: row.savedUpstream}] : [])}
+              icons={hostIcons} onChange={onHostIconsChange} />
             <div className="cf-kv-flat__row">
               <span className="cf-kv-flat__label">Site icon and title</span>
               <span className="cf-kv-flat__value">

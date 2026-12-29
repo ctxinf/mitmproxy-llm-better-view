@@ -1,12 +1,20 @@
 import type { Standard } from "../types";
+import { hostIconSrc, iconForHost, type HostIcons } from "../hostIcons";
 
 export function ProviderIcon({
   standard,
-  size = 15,
+  size = 15, host, hostIcons,
 }: {
   standard: Standard;
   size?: number;
+  host?: string;
+  hostIcons?: HostIcons;
 }) {
+  const override = host && hostIcons ? iconForHost(hostIcons, host) : undefined;
+  const custom = hostIconSrc(override);
+  if (custom) {
+    return <img className="cf-provider-icon cf-provider-icon--custom" data-brand={override?.kind === "builtin" ? override.id : undefined} src={custom} width={size} height={size} alt="" title={`Custom icon for ${host}`} />;
+  }
   if (standard === "other") {
     return (
       <svg

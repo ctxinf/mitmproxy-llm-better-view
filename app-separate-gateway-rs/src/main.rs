@@ -1,6 +1,7 @@
 mod auth;
 mod classify;
 mod db;
+mod host_icons;
 mod proxy;
 
 use anyhow::{Context, Result, bail};
@@ -16,9 +17,11 @@ use axum::{
 use clap::Parser;
 use db::{Db, Filter, Route, Settings};
 use rust_embed::RustEmbed;
+use host_icons::{HostIcon, normalize_host};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
+    collections::BTreeMap,
     net::{IpAddr, SocketAddr},
     path::PathBuf,
     sync::Arc,
@@ -241,6 +244,8 @@ async fn main() -> Result<()> {
         .route("/settings", get(settings).put(save_settings))
         .route("/routes", get(routes).put(save_route))
         .route("/routes/{name}", delete(delete_route))
+        .route("/host-icons", get(get_host_icons))
+        .route("/host-icons/{host}", axum::routing::put(put_host_icon).delete(delete_host_icon))
         .layer(DefaultBodyLimit::max(128 * 1024))
         .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
             header::CACHE_CONTROL,
@@ -387,6 +392,45 @@ async fn delete_route(
     a.db.delete_route(name).await?;
     Ok(StatusCode::NO_CONTENT)
 }
+async fn get_host_icons(
+    State(a): State<App>,
+    h: HeaderMap,
+) -> ApiResult<Json<BTreeMap<String, HostIcon>>> {
+    require(&a, &h).await?;
+    Ok(Json(a.db.host_icons().await?))
+}
+
+async fn put_host_icon(
+    State(a): State<App>,
+    h: HeaderMap,
+    Path(host): Path<String>,
+    Json(icon): Json<HostIcon>,
+) -> ApiResult<StatusCode> {
+    require(&a, &h).await?;
+    check_mutation(&h)?;
+    let host = normalize_host(&host).map_err(|e| bad(e.to_string()))?;
+    icon.validate().map_err(|e| bad(e.to_string()))?;
+    if let HostIcon::Builtin { id } = &icon {
+        if Assets::get(&format!("icons/host-icons/{id}.svg")).is_none() {
+            return Err(bad("Unknown built-in icon"));
+        }
+    }
+    a.db.save_host_icon(host, icon).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn delete_host_icon(
+    State(a): State<App>,
+    h: HeaderMap,
+    Path(host): Path<String>,
+) -> ApiResult<StatusCode> {
+    require(&a, &h).await?;
+    check_mutation(&h)?;
+    let host = normalize_host(&host).map_err(|e| bad(e.to_string()))?;
+    a.db.delete_host_icon(host).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 pub(crate) fn build_time_ms() -> u64 {
     env!("LLMV_BUILD_TIME").parse().expect("build.rs emits Unix milliseconds")
 }
