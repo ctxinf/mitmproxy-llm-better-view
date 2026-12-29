@@ -108,3 +108,101 @@ test("Claude SSE uses the latest reported cumulative input, output and cache usa
     cache_read_input_tokens: 12, cache_creation_input_tokens: 5,
   });
 });
+
+const responseEvent = (type: string, fields: object) =>
+  'event: ' + type + '\ndata: ' + JSON.stringify({type, ...fields}) + '\n\n';
+
+const responseStream = (...events: [string, object][]) => {
+  const parsed = parseContent("openai-response",
+    events.map(([type, fields]) => responseEvent('response.' + type, fields)).join(''),
+    'response', true);
+  assert.equal(parsed.error, undefined);
+  return parsed.data as {response: {output: any[]; status?: string; usage?: unknown}; meta: {unknown_event_types: string[]}};
+};
+
+test("Responses terminal output snapshot supersedes all provisional parts including unknown items", () => {
+  const output = [
+    {id:'reason',type:'reasoning',summary:[],content:[{type:'reasoning_text',text:'canonical'}]},
+    {id:'message',type:'message',role:'assistant',content:[{type:'output_text',text:'final'}]},
+    {id:'future',type:'future_item',data:{extra:true}},
+  ];
+  const result = responseStream(
+    ['created', {response:{id:'r1',output:[]}}],
+    ['output_item.added',{output_index:0,item:{id:'reason',type:'reasoning',summary:[{type:'summary_text',text:'stale'}]}}],
+    ['reasoning_text.delta',{item_id:'reason',output_index:0,content_index:0,delta:'partial'}],
+    ['output_item.added',{output_index:1,item:{id:'message',type:'message',role:'assistant',content:[]}}],
+    ['output_text.delta',{item_id:'message',output_index:1,content_index:0,delta:'part'}],
+    ['completed',{response:{id:'r1',status:'completed',output,usage:{input_tokens:1,output_tokens:2}}}],
+  );
+  assert.deepEqual(result.response.output, output);
+  assert.deepEqual(result.response.usage, {input_tokens:1,output_tokens:2});
+  assert.deepEqual(result.meta.unknown_event_types, []);
+  for (const kind of ['completed','incomplete','failed']) {
+    assert.deepEqual(responseStream(
+      ['output_text.delta',{item_id:'m',output_index:0,content_index:0,delta:'old'}],
+      [kind,{response:{status:kind,output:[]}}],
+    ).response.output, []);
+  }
+});
+
+test("Responses partial stream respects reasoning content and summary indexes and done replacements", () => {
+  const id = {item_id:'rs_1',output_index:0};
+  const result = responseStream(
+    ['output_item.added',{output_index:0,item:{id:'rs_1',type:'reasoning',summary:[]}}],
+    ['reasoning_summary_part.added',{...id,summary_index:0,part:{type:'summary_text',text:''}}],
+    ['reasoning_summary_text.delta',{...id,summary_index:0,delta:'preview'}],
+    ['reasoning_summary_text.done',{...id,summary_index:0,text:'summary'}],
+    ['reasoning_summary_part.done',{...id,summary_index:0,part:{type:'summary_text',text:'summary'}}],
+    ['reasoning_text.delta',{...id,content_index:1,delta:'second'}],
+    ['reasoning_text.delta',{...id,content_index:0,delta:'first'}],
+    ['reasoning_text.done',{...id,content_index:1,text:'second final'}],
+  );
+  assert.deepEqual(result.response.output[0], {
+    id:'rs_1',type:'reasoning',
+    summary:[{type:'summary_text',text:'summary'}],
+    content:[{type:'reasoning_text',text:'first'},{type:'reasoning_text',text:'second final'}],
+  });
+  assert.deepEqual(result.meta.unknown_event_types,[]);
+});
+
+test("Responses partial message and tool output event aggregation preserves typed items and roles", () => {
+  const msg = {item_id:'m1',output_index:1};
+  const call = {item_id:'f1',output_index:2};
+  const result = responseStream(
+    ['output_item.added',{output_index:1,item:{id:'m1',type:'message',role:'assistant',content:[]}}],
+    ['content_part.added',{...msg,content_index:0,part:{type:'output_text',text:'',annotations:[]}}],
+    ['output_text.delta',{...msg,content_index:0,delta:'one'}],
+    ['output_text.done',{...msg,content_index:0,text:'one done'}],
+    ['output_text.annotation.added',{...msg,content_index:0,annotation_index:0,annotation:{type:'url_citation',url:'https://example.com'}}],
+    ['output_text.delta',{...msg,content_index:1,delta:'two'}],
+    ['refusal.delta',{...msg,content_index:2,delta:'no'}],
+    ['refusal.done',{...msg,content_index:2,refusal:'no thanks'}],
+    ['output_item.added',{output_index:2,item:{id:'f1',type:'function_call',call_id:'call_1',name:'search',arguments:''}}],
+    ['function_call_arguments.delta',{...call,delta:'{"q":'}],
+    ['function_call_arguments.delta',{...call,delta:'"x"}'}],
+    ['function_call_arguments.done',{...call,arguments:'{"q":"final"}'}],
+    ['output_item.done',{output_index:3,item:{id:'o1',type:'function_call_output',call_id:'call_1',output:'result'}}],
+    ['output_item.done',{output_index:4,item:{id:'future',type:'future_type',role:'developer',payload:{foo:'bar'}}}],
+  );
+  const [message, fn, output, unknown] = result.response.output;
+  assert.equal(message.role,'assistant');
+  assert.deepEqual(message.content.map((part: any)=> [part.type,part.text ?? part.refusal]),[
+    ['output_text','one done'],['output_text','two'],['refusal','no thanks'],
+  ]);
+  assert.equal(message.content[0].annotations[0].url,'https://example.com');
+  assert.equal(fn.arguments,'{"q":"final"}');
+  assert.equal(fn.call_id,'call_1');
+  assert.equal(output.output,'result');
+  assert.equal(unknown.role,'developer');
+  assert.equal(unknown.payload.foo,'bar');
+  assert.deepEqual(result.meta.unknown_event_types,[]);
+});
+
+test("Responses output-item done replaces earlier parts even with empty content", () => {
+  const result = responseStream(
+    ['output_item.added',{output_index:0,item:{id:'m',type:'message',role:'assistant',content:[]}}],
+    ['output_text.delta',{item_id:'m',output_index:0,content_index:0,delta:'discarded'}],
+    ['output_item.done',{output_index:0,item:{id:'m',type:'message',role:'assistant',status:'completed',content:[]}}],
+  );
+  assert.deepEqual(result.response.output[0].content,[]);
+});

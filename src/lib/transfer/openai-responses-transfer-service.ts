@@ -17,6 +17,7 @@ type AggregateState = {
   response: OpenaiResponse | null;
   outputByIndex: Map<number, MutableItem>;
   outputIndexByItemId: Map<string, number>;
+  terminalOutput: boolean;
   eventCount: number;
   parseErrorCount: number;
   unknownEventTypes: Set<string>;
@@ -96,10 +97,15 @@ export class OpenaiResponsesTransferService implements ITransferService {
 
     const output = [...state.outputByIndex.entries()]
       .sort((a, b) => a[0] - b[0])
-      .map((entry) => entry[1]) as OpenaiResponseOutputItem[];
+      .map(([, item]) => {
+        for (const field of ['content', 'summary'] as const) {
+          if (Array.isArray(item[field])) item[field] = item[field]!.filter(part => part != null);
+        }
+        return item;
+      }) as OpenaiResponseOutputItem[];
 
     const response = (state.response ?? {}) as OpenaiResponse;
-    if (output.length > 0) {
+    if (!state.terminalOutput && output.length > 0) {
       response.output = output;
     } else if (!Array.isArray(response.output)) {
       response.output = [];
@@ -119,6 +125,7 @@ export class OpenaiResponsesTransferService implements ITransferService {
       response: null,
       outputByIndex: new Map(),
       outputIndexByItemId: new Map(),
+      terminalOutput: false,
       eventCount: 0,
       parseErrorCount: 0,
       unknownEventTypes: new Set(),
@@ -126,7 +133,7 @@ export class OpenaiResponsesTransferService implements ITransferService {
   }
 
   private ensureArrayAt<T>(arr: Array<T | undefined>, index: number, factory: () => T): T {
-    while (arr.length <= index) arr.push(undefined);
+    if (!Number.isSafeInteger(index) || index < 0 || index > 100_000) throw new Error('Invalid part index');
     if (arr[index] === undefined) arr[index] = factory();
     return arr[index] as T;
   }
@@ -160,7 +167,7 @@ export class OpenaiResponsesTransferService implements ITransferService {
       state.outputByIndex.set(outputIndex, item);
     }
 
-    if (itemId && !item.id) item.id = itemId;
+    if (itemId) item.id = itemId;
     if (item.id) state.outputIndexByItemId.set(item.id, outputIndex);
 
     return item;
@@ -168,7 +175,10 @@ export class OpenaiResponsesTransferService implements ITransferService {
 
   private findOrCreateItemById(state: AggregateState, itemId: string, hintedOutputIndex?: number | null) {
     let index = hintedOutputIndex ?? state.outputIndexByItemId.get(itemId);
-    if (index === undefined) index = state.outputByIndex.size;
+    if (index === undefined) {
+      index = 0;
+      while (state.outputByIndex.has(index)) index += 1;
+    }
     return this.ensureItem(state, index, itemId);
   }
 
@@ -177,10 +187,22 @@ export class OpenaiResponsesTransferService implements ITransferService {
     if (!type) return;
     state.eventCount += 1;
 
-    if (type === 'response.created' || type === 'response.in_progress' || type === 'response.completed') {
+    if (['response.created', 'response.in_progress', 'response.completed', 'response.incomplete', 'response.failed'].includes(type)) {
       const response = payload.response;
       if (response && typeof response === 'object' && !Array.isArray(response)) {
-        state.response = response as OpenaiResponse;
+        const snapshot = response as OpenaiResponse;
+        const terminal = ['response.completed', 'response.incomplete', 'response.failed'].includes(type);
+        state.response = snapshot;
+        if (terminal && Array.isArray(snapshot.output)) {
+          // Terminal responses are full, canonical snapshots, not deltas.
+          state.terminalOutput = true;
+        } else if (Array.isArray(snapshot.output)) {
+          snapshot.output.forEach((source, i) => {
+            if (!source || typeof source !== 'object') return;
+            const item = this.ensureItem(state, i, source.id);
+            this.mergeItem(item, source as unknown as Record<string, unknown>);
+          });
+        }
       }
       return;
     }
@@ -189,7 +211,16 @@ export class OpenaiResponsesTransferService implements ITransferService {
       const index = payload.output_index as number | undefined;
       const incomingItem = payload.item as Record<string, unknown> | undefined;
       if (!incomingItem || typeof incomingItem !== 'object') return;
-      const item = this.ensureItem(state, index ?? state.outputByIndex.size, incomingItem.id as string | undefined);
+      const itemId = incomingItem.id as string | undefined;
+      const item = itemId
+        ? this.findOrCreateItemById(state, itemId, index)
+        : this.ensureItem(state, index ?? state.outputByIndex.size);
+      // The done item is canonical, including empty arrays; do not retain stale
+      // parts or fields from preceding deltas.
+      if (type === 'response.output_item.done') {
+        Object.keys(item).forEach(key => delete item[key]);
+        if (itemId) item.id = itemId;
+      }
       this.mergeItem(item, incomingItem);
       return;
     }
@@ -200,40 +231,65 @@ export class OpenaiResponsesTransferService implements ITransferService {
       if (!itemId || typeof contentIndex !== 'number') return;
 
       const item = this.findOrCreateItemById(state, itemId, payload.output_index as number | undefined);
+      const incomingPart = payload.part as Record<string, unknown> | undefined;
+      if (!incomingPart || typeof incomingPart !== 'object') return;
+      if (incomingPart.type === 'reasoning_text') item.type ??= 'reasoning';
+      else if (incomingPart.type === 'output_text' || incomingPart.type === 'refusal') item.type ??= 'message';
       if (!Array.isArray(item.content)) item.content = [];
 
       if (type === 'response.content_part.done') {
         this.ensureArrayAt(item.content, contentIndex, () => ({}));
-        item.content[contentIndex] = (payload.part || {}) as Record<string, unknown>;
+        item.content[contentIndex] = incomingPart;
         return;
       }
 
       const part = this.ensureArrayAt(item.content, contentIndex, () => ({}));
-      this.mergeItem(part, (payload.part || {}) as Record<string, unknown>);
+      this.mergeItem(part, incomingPart);
       return;
     }
 
-    if (type === 'response.output_text.delta' || type === 'response.output_text.done') {
+    const textEvent = type.match(/^response\.(output_text|reasoning_text|refusal)\.(delta|done)$/);
+    if (textEvent) {
       const itemId = payload.item_id as string | undefined;
       const contentIndex = payload.content_index as number | undefined;
       if (!itemId || typeof contentIndex !== 'number') return;
 
+      const [, partType, operation] = textEvent;
+      const field = partType === 'refusal' ? 'refusal' : 'text';
       const item = this.findOrCreateItemById(state, itemId, payload.output_index as number | undefined);
+      item.type ??= partType === 'reasoning_text' ? 'reasoning' : 'message';
       if (!Array.isArray(item.content)) item.content = [];
       const part = this.ensureArrayAt(item.content, contentIndex, () => ({
-        type: 'output_text',
-        text: '',
-        annotations: [],
-        logprobs: [],
+        type: partType,
+        [field]: '',
+        ...(partType === 'output_text' ? { annotations: [], logprobs: [] } : {}),
       }));
+      part.type ??= partType;
 
-      if (type === 'response.output_text.delta') {
-        part.text = `${part.text || ''}${(payload.delta as string | undefined) || ''}`;
+      if (operation === 'delta') {
+        if (typeof payload.delta === 'string') part[field] = `${part[field] || ''}${payload.delta}`;
+        if (Array.isArray(payload.logprobs)) {
+          part.logprobs = [...(Array.isArray(part.logprobs) ? part.logprobs : []), ...payload.logprobs];
+        }
         return;
       }
 
-      part.text = (payload.text as string | undefined) || '';
-      if (Array.isArray(payload.logprobs)) part.logprobs = payload.logprobs as unknown[];
+      if (typeof payload[field] === 'string') part[field] = payload[field];
+      if (Array.isArray(payload.logprobs)) part.logprobs = payload.logprobs;
+      return;
+    }
+
+    if (type === 'response.output_text.annotation.added') {
+      const itemId = payload.item_id as string | undefined;
+      const contentIndex = payload.content_index as number | undefined;
+      const annotationIndex = payload.annotation_index as number | undefined;
+      if (!itemId || typeof contentIndex !== 'number' || typeof annotationIndex !== 'number') return;
+      const item = this.findOrCreateItemById(state, itemId, payload.output_index as number | undefined);
+      item.type ??= 'message';
+      if (!Array.isArray(item.content)) item.content = [];
+      const part = this.ensureArrayAt(item.content, contentIndex, () => ({ type: 'output_text', text: '' }));
+      if (!Array.isArray(part.annotations)) part.annotations = [];
+      this.ensureArrayAt(part.annotations as unknown[], annotationIndex, () => payload.annotation);
       return;
     }
 
@@ -242,12 +298,14 @@ export class OpenaiResponsesTransferService implements ITransferService {
       if (!itemId) return;
       const item = this.findOrCreateItemById(state, itemId, payload.output_index as number | undefined);
 
+      item.type ??= 'function_call';
       if (type === 'response.function_call_arguments.delta') {
         item.arguments = `${item.arguments || ''}${(payload.delta as string | undefined) || ''}`;
         return;
       }
 
-      item.arguments = (payload.arguments as string | undefined) || '';
+      if (typeof payload.arguments === 'string') item.arguments = payload.arguments;
+      if (typeof payload.name === 'string') item.name = payload.name;
       return;
     }
 
@@ -262,6 +320,7 @@ export class OpenaiResponsesTransferService implements ITransferService {
       if (!itemId || typeof summaryIndex !== 'number') return;
 
       const item = this.findOrCreateItemById(state, itemId, payload.output_index as number | undefined);
+      item.type ??= 'reasoning';
       if (!Array.isArray(item.summary)) item.summary = [];
       const summaryPart = this.ensureArrayAt(item.summary, summaryIndex, () => ({
         type: 'summary_text',
@@ -281,7 +340,7 @@ export class OpenaiResponsesTransferService implements ITransferService {
         return;
       }
 
-      summaryPart.text = (payload.text as string | undefined) || '';
+      if (typeof payload.text === 'string') summaryPart.text = payload.text;
       return;
     }
 

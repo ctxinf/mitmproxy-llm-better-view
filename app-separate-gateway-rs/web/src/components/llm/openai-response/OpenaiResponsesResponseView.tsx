@@ -139,6 +139,7 @@ export function OpenaiResponsesResponseView({
                 id={id}
                 item={item}
                 index={idx + 1}
+                response
                 storagePrefix="openai-response-output"
                 storageSubPrefix="openai-response-output-sub"
               />

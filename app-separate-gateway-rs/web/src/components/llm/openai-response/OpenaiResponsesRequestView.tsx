@@ -1,5 +1,4 @@
 import type {
-  OpenaiResponseInputItem,
   OpenaiResponseRequest,
 } from "@/types/openai-response/response-request";
 import { BetterDetails } from "../shared/BetterDetails";
@@ -34,13 +33,13 @@ const HIGHLIGHTED_KEYS = new Set([
 ]);
 
 export function OpenaiResponsesRequestView({ data }: { data: OpenaiResponseRequest }) {
-  const inputItems: OpenaiResponseInputItem[] =
+  const inputItems: unknown[] =
     typeof data.input === "string"
       ? [{ type: "message", role: "user", content: [{ type: "input_text", text: data.input }] }]
       : Array.isArray(data.input)
         ? data.input
-        : data.input && typeof data.input === "object" && "type" in data.input
-          ? [data.input as OpenaiResponseInputItem]
+        : data.input !== null && data.input !== undefined
+          ? [data.input]
           : [];
 
   const tools = data.tools ?? [];

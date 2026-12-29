@@ -1,15 +1,6 @@
 import { hashId } from "@/utils/id/hashId";
-import type {
-  OpenaiResponseCustomToolCallItem,
-  OpenaiResponseCustomToolCallOutputItem,
-  OpenaiResponseFunctionCallItem,
-  OpenaiResponseFunctionCallOutputItem,
-  OpenaiResponseInputItem,
-  OpenaiResponseMessageContentItem,
-  OpenaiResponseMessageItem,
-  OpenaiResponseReasoningItem,
-  OpenaiResponseTool,
-} from "@/types/openai-response/response-request";
+import type { OpenaiResponseTool } from "@/types/openai-response/response-request";
+import { BetterDetails } from "../shared/BetterDetails";
 import { ImageBlock } from "../shared/ImageBlock";
 import { MessageItem } from "../shared/MessageItem";
 import { stringifyField } from "../shared/OtherFieldsTable";
@@ -24,16 +15,16 @@ function scrollToDomId(id: string | null) {
 }
 
 export function getResponsesItemId(
-  item: OpenaiResponseInputItem,
+  item: unknown,
   index: number,
   prefix: string,
 ): string {
-  const rec = item as Record<string, unknown>;
+  const rec = record(item);
   if (typeof rec.id === "string" && rec.id.length > 0) return rec.id;
   if (typeof rec.call_id === "string" && rec.call_id.length > 0) {
-    return `${rec.call_id}-${item.type}`;
+    return `${rec.call_id}-${String(rec.type ?? "item")}`;
   }
-  return `${prefix}-${index}-${hashId(JSON.stringify(item))}`;
+  return `${prefix}-${index}-${hashId(stringifyField(item))}`;
 }
 
 export function getResponsesToolId(tool: OpenaiResponseTool, index: number): string {
@@ -80,247 +71,169 @@ export function OpenaiResponseToolCard({
   );
 }
 
-// Replicates OpenaiResponseInputItem.vue for both request input[] and response output[].
+function record(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown> : {};
+}
+
+const messageRoles = new Set(["system", "developer", "user", "assistant", "tool"]);
+const textTypes = new Set(["input_text", "output_text", "summary_text", "reasoning_text", "text"]);
+
+function ContentPart({ part, hideFormatBar = false }: { part: unknown; hideFormatBar?: boolean }) {
+  const data = record(part);
+  const type = typeof data.type === "string" ? data.type : "";
+  if (typeof part === "string") return <SmartViewer text={part} hideFormatBar={hideFormatBar} />;
+  if (textTypes.has(type) && typeof data.text === "string") {
+    return (
+      <>
+        <SmartViewer text={data.text} hideFormatBar={hideFormatBar} />
+        {Array.isArray(data.annotations) && data.annotations.length > 0 && (
+          <BetterDetails title="Annotations"><SmartViewer text={stringifyField(data.annotations)} hideFormatBar /></BetterDetails>
+        )}
+      </>
+    );
+  }
+  if (type === "refusal" && typeof data.refusal === "string") {
+    return <div className="cf-banner cf-banner--error"><strong>Refusal: </strong>{data.refusal}</div>;
+  }
+  if (type === "input_image" && typeof data.image_url === "string") {
+    return <ImageBlock url={data.image_url} />;
+  }
+  if (type === "input_file" || type === "input_image" || type === "input_audio") {
+    const entries = Object.entries(data).filter(([key]) => key !== "type");
+    if (entries.length > 0) {
+      return (
+        <div className="llm-tool-args">
+          {entries.map(([key, value]) => (
+            <div key={key} className="llm-tool-arg">
+              <div className="llm-tool-arg__key">{key}</div>
+              <div className="llm-tool-arg__val llm-tool-arg__scalar cf-mono">
+                {key === "file_data" && typeof value === "string"
+                  ? `Embedded file (${value.length.toLocaleString()} characters; see View Raw)`
+                  : stringifyField(value)}
+              </div>
+            </div>
+          ))}
+        </div>
+      );
+    }
+  }
+  // Preserve unknown or malformed parts instead of silently losing their content.
+  return <SmartViewer text={stringifyField(part)} hideFormatBar={hideFormatBar} />;
+}
+
+function partBadge(part: unknown): { type: string; label: string } {
+  const rawType = record(part).type;
+  const type = typeof rawType === "string" ? rawType : typeof part === "string" ? "text" : "unknown";
+  return {
+    type: type === "input_image" ? "image" : type === "reasoning_text" || type === "summary_text" ? "thinking" : textTypes.has(type) ? "text" : "default",
+    label: type.toUpperCase(),
+  };
+}
+
+function ContentParts({ content, id, index, storagePrefix }: {
+  content: unknown; id: string; index: number; storagePrefix: string;
+}) {
+  const list = Array.isArray(content) ? content : content === undefined || content === null ? [] : [content];
+  if (list.length === 0) return <p className="cf-muted llm-empty-text">Empty content</p>;
+  if (list.length === 1) return <ContentPart part={list[0]} />;
+  return <>{list.map((part, idx) => {
+    const badge = partBadge(part);
+    return (
+      <SubMessageItem key={idx} id={`${id}-content-${idx}`} index={`${index}-${idx + 1}`}
+        badgeType={badge.type} badgeText={badge.label} storagePrefix={storagePrefix}>
+        <ContentPart part={part} />
+      </SubMessageItem>
+    );
+  })}</>;
+}
+
+function ReasoningParts({ content, label }: { content: unknown; label: string }) {
+  const list = Array.isArray(content) ? content : content === undefined || content === null ? [] : [content];
+  if (list.length === 0) return null;
+  return (
+    <>
+      <div className="llm-meta-note">{label}</div>
+      {list.map((part, idx) => <ContentPart key={idx} part={part} hideFormatBar />)}
+    </>
+  );
+}
+
+// Shared by request input[] (including EasyInputMessage without type) and output[].
 export function OpenaiResponseItemCard({
   id,
   item,
   index,
   storagePrefix = "openai-response-input",
   storageSubPrefix = "openai-response-input-sub",
+  response = false,
 }: {
   id: string;
-  item: OpenaiResponseInputItem;
+  item: unknown;
   index: number;
   storagePrefix?: string;
   storageSubPrefix?: string;
+  response?: boolean;
 }) {
-  const isMsg = item.type === "message";
-  const isReasoning = item.type === "reasoning";
-  const isFnCall = item.type === "function_call";
-  const isFnOut = item.type === "function_call_output";
-  const isCustomCall = item.type === "custom_tool_call";
-  const isCustomOut = item.type === "custom_tool_call_output";
-
+  const data = record(item);
+  const type = typeof data.type === "string" ? data.type : "";
+  const isMsg = type === "message" || (data.type === undefined && typeof data.role === "string" && "content" in data);
+  const isReasoning = type === "reasoning";
+  const isCall = type === "function_call" || type === "custom_tool_call";
+  const isOutput = type === "function_call_output" || type === "custom_tool_call_output";
   const role = isMsg
-    ? (item as OpenaiResponseMessageItem).role
-    : isReasoning || isFnCall || isCustomCall
-      ? "assistant"
-      : isFnOut || isCustomOut
-        ? "tool"
-        : "system";
+    ? typeof data.role === "string" && messageRoles.has(data.role) ? data.role : "message"
+    : isReasoning ? "reasoning"
+      : isCall ? "assistant"
+        : isOutput ? "tool" : type || "unknown";
 
-  const callId =
-    "call_id" in item && typeof item.call_id === "string" ? item.call_id : null;
+  const callId = typeof data.call_id === "string" ? data.call_id : null;
   const callHash = callId ? hashId(callId) : null;
   const callAnchorId = callHash ? `openai-response-call-${callHash}` : null;
   const outputAnchorId = callHash ? `openai-response-output-${callHash}` : null;
-
-  const containerId =
-    isFnCall || isCustomCall
-      ? callAnchorId ?? `openai-response-item-${id}`
-      : isFnOut || isCustomOut
-        ? outputAnchorId ?? `openai-response-item-${id}`
-        : `openai-response-item-${id}`;
-
-  const renderMessageContent = (msg: OpenaiResponseMessageItem) => {
-    const content = msg.content;
-    const list: OpenaiResponseMessageContentItem[] =
-      typeof content === "string"
-        ? [{ type: "input_text", text: content }]
-        : Array.isArray(content)
-          ? content
-          : [];
-
-    if (list.length === 0) {
-      return <p className="cf-muted llm-empty-text">Empty message content</p>;
-    }
-
-    return (
-      <>
-        {list.map((part, idx) => {
-          if (part.type === "input_image" && typeof part.image_url === "string") {
-            return (
-              <SubMessageItem
-                key={idx}
-                id={`${id}-content-${idx}`}
-                index={`${index}-${idx + 1}`}
-                badgeType="image"
-                badgeText="INPUT_IMAGE"
-                storagePrefix={storageSubPrefix}
-              >
-                <ImageBlock url={part.image_url} />
-              </SubMessageItem>
-            );
-          }
-
-          const text =
-            part.type === "input_text" ||
-            part.type === "output_text" ||
-            part.type === "summary_text"
-              ? String(part.text ?? "")
-              : stringifyField(part);
-
-          return (
-            <SubMessageItem
-              key={idx}
-              id={`${id}-content-${idx}`}
-              index={`${index}-${idx + 1}`}
-              badgeType={part.type === "input_file" ? "system" : "text"}
-              badgeText={part.type.toUpperCase()}
-              storagePrefix={storageSubPrefix}
-            >
-              <SmartViewer text={text} />
-            </SubMessageItem>
-          );
-        })}
-        {msg.phase && (
-          <div className="llm-meta-note">
-            phase: <code className="cf-code">{msg.phase}</code>
-          </div>
-        )}
-      </>
-    );
-  };
+  const containerId = (isCall ? callAnchorId : isOutput ? outputAnchorId : null) ?? `openai-response-item-${id}`;
+  const targetAnchor = isCall ? outputAnchorId : callAnchorId;
 
   return (
     <div id={containerId}>
-      <MessageItem
-        id={id}
-        role={role}
-        index={String(index)}
-        dataForRaw={item}
-        storagePrefix={storagePrefix}
-      >
+      <MessageItem id={id} role={role} index={String(index)} dataForRaw={item} storagePrefix={storagePrefix}>
         <div className="llm-msg-flow">
-          {isMsg && renderMessageContent(item as OpenaiResponseMessageItem)}
-
-          {isReasoning && (() => {
-            const r = item as OpenaiResponseReasoningItem;
-            const summaries = r.summary ?? [];
-            return (
-              <>
-                {summaries.map((s, idx) => (
-                  <SubMessageItem
-                    key={`summary-${idx}`}
-                    id={`${id}-summary-${idx}`}
-                    index={`${index}-${idx + 1}`}
-                    badgeType="thinking"
-                    badgeText="SUMMARY"
-                    storagePrefix={storageSubPrefix}
-                  >
-                    <SmartViewer text={s.text} />
-                  </SubMessageItem>
-                ))}
-                {r.content !== null && r.content !== undefined && (
-                  <SubMessageItem
-                    id={`${id}-content`}
-                    index={`${index}-${summaries.length + 1}`}
-                    badgeType="thinking"
-                    badgeText="CONTENT"
-                    storagePrefix={storageSubPrefix}
-                  >
-                    <SmartViewer text={stringifyField(r.content)} />
-                  </SubMessageItem>
-                )}
-                {typeof r.encrypted_content === "string" && r.encrypted_content.length > 0 && (
-                  <div className="llm-meta-note">Encrypted reasoning content is hidden</div>
-                )}
-              </>
-            );
-          })()}
-
-          {isFnCall && (() => {
-            const fn = item as OpenaiResponseFunctionCallItem;
-            return (
-              <>
-                <div className="llm-call-header">
-                  <span className="llm-call-badge">FUNCTION_CALL</span>
-                  <code className="llm-call-name">{fn.name}</code>
-                  {callId && outputAnchorId && (
-                    <button
-                      type="button"
-                      className="llm-call-link"
-                      title="Jump to function_call_output"
-                      onClick={() => scrollToDomId(outputAnchorId)}
-                    >
-                      {callId}
-                    </button>
-                  )}
-                </div>
-                <ToolArgs args={fn.arguments} />
-              </>
-            );
-          })()}
-
-          {isFnOut && (() => {
-            const out = item as OpenaiResponseFunctionCallOutputItem;
-            return (
-              <>
-                <div className="llm-call-header">
-                  <span className="llm-call-badge is-output">FUNCTION_OUTPUT</span>
-                  {callId && callAnchorId && (
-                    <button
-                      type="button"
-                      className="llm-call-link"
-                      title="Jump to function_call"
-                      onClick={() => scrollToDomId(callAnchorId)}
-                    >
-                      {callId}
-                    </button>
-                  )}
-                </div>
-                <SmartViewer text={stringifyField(out.output)} />
-              </>
-            );
-          })()}
-
-          {isCustomCall && (() => {
-            const cc = item as OpenaiResponseCustomToolCallItem;
-            return (
-              <>
-                <div className="llm-call-header">
-                  <span className="llm-call-badge">CUSTOM_TOOL_CALL</span>
-                  <code className="llm-call-name">{cc.name}</code>
-                  {cc.status && <span className="cf-status-pill is-good">{cc.status}</span>}
-                  {callId && outputAnchorId && (
-                    <button
-                      type="button"
-                      className="llm-call-link"
-                      onClick={() => scrollToDomId(outputAnchorId)}
-                    >
-                      {callId}
-                    </button>
-                  )}
-                </div>
-                <ToolArgs args={cc.input} />
-              </>
-            );
-          })()}
-
-          {isCustomOut && (() => {
-            const co = item as OpenaiResponseCustomToolCallOutputItem;
-            return (
-              <>
-                <div className="llm-call-header">
-                  <span className="llm-call-badge is-output">CUSTOM_TOOL_OUTPUT</span>
-                  {callId && callAnchorId && (
-                    <button
-                      type="button"
-                      className="llm-call-link"
-                      onClick={() => scrollToDomId(callAnchorId)}
-                    >
-                      {callId}
-                    </button>
-                  )}
-                </div>
-                <SmartViewer text={stringifyField(co.output)} />
-              </>
-            );
-          })()}
-
-          {!isMsg && !isReasoning && !isFnCall && !isFnOut && !isCustomCall && !isCustomOut && (
-            <SmartViewer text={stringifyField(item)} />
+          {isMsg && (
+            <>
+              <ContentParts content={data.content} id={id} index={index} storagePrefix={storageSubPrefix} />
+              {typeof data.phase === "string" && data.phase && (
+                <div className="llm-meta-note">phase: <code className="cf-code">{data.phase}</code></div>
+              )}
+            </>
           )}
+          {isReasoning && (
+            <BetterDetails title="reasoning" defaultOpen={response} minimal>
+              <ReasoningParts content={data.summary} label="Summary" />
+              <ReasoningParts content={data.content} label="Content" />
+              {typeof data.encrypted_content === "string" && data.encrypted_content.length > 0 &&
+                <div className="llm-meta-note">Encrypted reasoning content is hidden (see View Raw)</div>}
+              {(data.summary == null || Array.isArray(data.summary) && data.summary.length === 0) &&
+               (data.content == null || Array.isArray(data.content) && data.content.length === 0) &&
+               !data.encrypted_content && <p className="cf-muted llm-empty-text">No reasoning text</p>}
+            </BetterDetails>
+          )}
+          {(isCall || isOutput) && (
+            <>
+              <div className="llm-call-header">
+                <span className={`llm-call-badge ${isOutput ? "is-output" : ""}`}>{type.toUpperCase()}</span>
+                {typeof data.name === "string" && <code className="llm-call-name">{data.name}</code>}
+                {typeof data.status === "string" && <span className="cf-status-pill">{data.status}</span>}
+                {callId && targetAnchor && (
+                  <button type="button" className="llm-call-link" title={isCall ? "Jump to tool output" : "Jump to tool call"}
+                    onClick={() => scrollToDomId(targetAnchor)}>{callId}</button>
+                )}
+              </div>
+              {isCall
+                ? <ToolArgs args={type === "function_call" ? data.arguments : data.input} />
+                : <ContentParts content={data.output} id={id} index={index} storagePrefix={storageSubPrefix} />}
+            </>
+          )}
+          {!isMsg && !isReasoning && !isCall && !isOutput && <SmartViewer text={stringifyField(item)} />}
         </div>
       </MessageItem>
     </div>
