@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   DisplayFieldId,
   DisplayLayout,
@@ -21,6 +21,7 @@ import { ClientBadge } from "./ClientBadge";
 import { ProviderIcon } from "./ProviderIcon";
 import type { HostIcons } from "../hostIcons";
 import { RoleBadge } from "./llm/shared/RoleBadge";
+import { applyMultiSelectClick, pruneSelection } from "../multiSelect";
 
 type DisplayLine = "line1" | "line2";
 type DropTarget = { line: DisplayLine; before: DisplayFieldId | null };
@@ -206,6 +207,32 @@ function DragHandleIcon() {
   );
 }
 
+function MultiSelectIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect x="2" y="2.5" width="4.5" height="4.5" rx="1" stroke="currentColor" strokeWidth="1.25" />
+      <path d="M3.1 4.8l1 1 1.6-1.7" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M8.5 4.75h5.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+      <rect x="2" y="9" width="4.5" height="4.5" rx="1" stroke="currentColor" strokeWidth="1.25" />
+      <path d="M8.5 11.25h5.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function TrashIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M3.5 4.5h9m-7.5 0 .6 8a1 1 0 0 0 1 .92h2.8a1 1 0 0 0 1-.92l.6-8M6.25 4.5V3.25a.75.75 0 0 1 .75-.75h2a.75.75 0 0 1 .75.75V4.5"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 export function FlowListPane({
   groups,
   total,
@@ -245,6 +272,7 @@ export function FlowListPane({
   proxyPrefix,
   hostIcons,
   onSelect,
+  onBatchDelete,
   onOffsetChange,
   onPageSizeChange,
 }: {
@@ -286,6 +314,7 @@ export function FlowListPane({
   proxyPrefix: string;
   hostIcons?: HostIcons;
   onSelect: (id: string) => void;
+  onBatchDelete?: (ids: string[]) => Promise<void> | void;
   onOffsetChange: (offset: number) => void;
   onPageSizeChange: (value: number) => void;
 }) {
@@ -294,6 +323,11 @@ export function FlowListPane({
   const [filterOpen, setFilterOpen] = useLocalStorageState<boolean>("llmv:filterOpen", false);
   const [activePreset, setActivePreset] = useState<TimePreset>("all");
   const [displayOpen, setDisplayOpen] = useState(false);
+  const [multiSelectMode, setMultiSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [anchorId, setAnchorId] = useState<string | null>(null);
+  const [batchDeleting, setBatchDeleting] = useState(false);
+  const selectAllRef = useRef<HTMLInputElement>(null);
   const [draggedField, setDraggedField] = useState<DisplayFieldId | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
   const draggedRef = useRef<DisplayFieldId | null>(null);
@@ -329,6 +363,126 @@ export function FlowListPane({
   useEffect(() => {
     if (!displayOpen || paneCollapsed) clearDrag();
   }, [displayOpen, paneCollapsed, clearDrag]);
+
+  useEffect(() => {
+    if (paneCollapsed && multiSelectMode) {
+      setMultiSelectMode(false);
+      setSelectedIds(new Set());
+      setAnchorId(null);
+    }
+  }, [paneCollapsed, multiSelectMode]);
+
+  useEffect(() => {
+    if (!multiSelectMode || displayOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMultiSelectMode(false);
+        setSelectedIds(new Set());
+        setAnchorId(null);
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [multiSelectMode, displayOpen]);
+
+  const timeGroup = groupMode === "time";
+
+  const renderedFlowIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const group of groups) {
+      const timeKey = `time:${group.id}`;
+      const timeCollapsed = timeGroup && collapsed.has(timeKey);
+      if (timeCollapsed) continue;
+      const timeAsc = ascGroups.has(timeKey);
+      const orderedSessions =
+        timeGroup && timeAsc
+          ? [...group.sessions].sort(
+              (a, b) => (a.items[0]?.started ?? 0) - (b.items[0]?.started ?? 0),
+            )
+          : group.sessions;
+      for (const session of orderedSessions) {
+        const sessionKey = `${group.id}:${session.id}`;
+        if (collapsed.has(sessionKey)) continue;
+        const sessionAsc = ascGroups.has(sessionKey);
+        const orderedItems = sessionAsc
+          ? [...session.items].sort((a, b) => a.started - b.started)
+          : session.items;
+        for (const flow of orderedItems) {
+          ids.push(flow.id);
+        }
+      }
+    }
+    return ids;
+  }, [groups, timeGroup, collapsed, ascGroups]);
+
+  useEffect(() => {
+    setSelectedIds((prev) => pruneSelection(prev, renderedFlowIds));
+  }, [renderedFlowIds]);
+
+  const selectedCount = selectedIds.size;
+  const allSelected = renderedFlowIds.length > 0 && selectedCount === renderedFlowIds.length;
+  const someSelected = selectedCount > 0 && !allSelected;
+
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = someSelected;
+    }
+  }, [someSelected]);
+
+  const toggleMultiSelectMode = () => {
+    setMultiSelectMode((prev) => {
+      if (prev) {
+        setSelectedIds(new Set());
+        setAnchorId(null);
+      }
+      return !prev;
+    });
+  };
+
+  const handleRowMultiSelect = (flowId: string, shiftKey: boolean) => {
+    if (shiftKey) {
+      window.getSelection()?.removeAllRanges();
+    }
+    const result = applyMultiSelectClick({
+      selected: selectedIds,
+      orderedIds: renderedFlowIds,
+      anchorId,
+      targetId: flowId,
+      shiftKey,
+    });
+    setSelectedIds(result.selected);
+    setAnchorId(result.anchorId);
+  };
+
+  const toggleSelectAll = () => {
+    if (allSelected) {
+      setSelectedIds(new Set());
+      setAnchorId(null);
+    } else {
+      setSelectedIds(new Set(renderedFlowIds));
+      setAnchorId(renderedFlowIds[0] ?? null);
+    }
+  };
+
+  const handleBatchDeleteClick = async () => {
+    if (!onBatchDelete || selectedIds.size === 0 || batchDeleting) return;
+    const ids = [...selectedIds];
+    if (
+      !window.confirm(
+        `Delete ${ids.length} selected ${ids.length === 1 ? "flow" : "flows"} from SQLite?`,
+      )
+    ) {
+      return;
+    }
+    setBatchDeleting(true);
+    try {
+      await onBatchDelete(ids);
+      setSelectedIds(new Set());
+      setAnchorId(null);
+    } finally {
+      setBatchDeleting(false);
+    }
+  };
 
   const toggleGroup = (key: string) => {
     setCollapsed((prev) => {
@@ -387,7 +541,6 @@ export function FlowListPane({
     });
   };
 
-  const timeGroup = groupMode === "time";
   const countOf = (id: Standard) => facets.standards.find(([k]) => k === id)?.[1] ?? 0;
   const openaiTotal = countOf("openai") + countOf("openai-response");
   const totalStandards = facets.standards.reduce((sum, [, c]) => sum + c, 0);
@@ -500,7 +653,7 @@ export function FlowListPane({
           </button>
         </div>
 
-        <div className="cf-flow-scroll">
+        <div className={`cf-flow-scroll ${multiSelectMode ? "is-multi-select" : ""}`}>
           {groups.flatMap((g) =>
             g.sessions.flatMap((s) =>
               s.items.map((flow) => {
@@ -536,6 +689,19 @@ export function FlowListPane({
         </div>
 
         <div className="cf-list-header__right">
+          {onBatchDelete && (
+            <button
+              type="button"
+              className={`cf-icon-btn cf-icon-btn--xs ${multiSelectMode ? "is-active" : ""}`}
+              title={multiSelectMode ? "Exit multi-select" : "Multi-select flows"}
+              aria-label="Toggle multi-select"
+              aria-pressed={multiSelectMode}
+              onClick={toggleMultiSelectMode}
+            >
+              <MultiSelectIcon />
+            </button>
+          )}
+
           <button
             type="button"
             className={`cf-icon-btn cf-icon-btn--xs cf-filter-toggle ${
@@ -773,6 +939,54 @@ export function FlowListPane({
         </div>
       </div>
 
+      {/* Multi-select action bar */}
+      {multiSelectMode && (
+        <div className="cf-list-select-bar" role="region" aria-label="Multi-select actions">
+          <label className="cf-list-select-bar__all">
+            <input
+              ref={selectAllRef}
+              type="checkbox"
+              checked={allSelected}
+              disabled={renderedFlowIds.length === 0 || batchDeleting}
+              aria-label="Select all visible flows"
+              onChange={toggleSelectAll}
+            />
+            <span className="cf-tabular">
+              {selectedCount > 0 ? `${selectedCount} selected` : "Select all"}
+            </span>
+          </label>
+
+          <div className="cf-list-select-bar__actions">
+            {selectedCount > 0 ? (
+              <>
+                <button
+                  type="button"
+                  className="cf-btn cf-btn--ghost cf-btn--xs"
+                  disabled={batchDeleting}
+                  onClick={() => {
+                    setSelectedIds(new Set());
+                    setAnchorId(null);
+                  }}
+                >
+                  Clear
+                </button>
+                <button
+                  type="button"
+                  className="cf-btn cf-btn--danger cf-btn--xs"
+                  disabled={batchDeleting}
+                  onClick={() => void handleBatchDeleteClick()}
+                >
+                  <TrashIcon />
+                  <span>{batchDeleting ? "Deleting…" : `Delete (${selectedCount})`}</span>
+                </button>
+              </>
+            ) : (
+              <span className="cf-list-select-bar__hint">Shift+click for range</span>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Collapsible Query / Filter Panel (collapsed by default) */}
       {filterOpen && (
         <div className="cf-list-filters">
@@ -900,7 +1114,7 @@ export function FlowListPane({
         </div>
       )}
 
-      <div className="cf-flow-scroll">
+      <div className={`cf-flow-scroll ${multiSelectMode ? "is-multi-select" : ""}`}>
         {(() => {
           let visibleRowIdx = 0;
           return groups.map((group) => {
@@ -1020,20 +1234,40 @@ export function FlowListPane({
                             .map((f) => renderFieldNode(f, flow, mapping))
                             .filter(Boolean);
 
+                          const isChecked = multiSelectMode && selectedIds.has(flow.id);
+
                           return (
                             <button
                               key={flow.id}
                               type="button"
+                              data-flow-id={flow.id}
                               className={`cf-flow-row ${line2Nodes.length > 0 ? "has-line2" : ""} ${
                                 flow.id === selectedId ? "is-selected" : ""
-                              } ${
+                              } ${isChecked ? "is-checked" : ""} ${
                                 nonTargetApiMode === "dim" && flow.standard === "other"
                                   ? "is-non-target-dimmed"
                                   : ""
                               } ${stripeClass}`}
-                              onClick={() => onSelect(flow.id)}
+                              onClick={(e) => {
+                                if (multiSelectMode) {
+                                  e.preventDefault();
+                                  handleRowMultiSelect(flow.id, e.shiftKey);
+                                } else {
+                                  onSelect(flow.id);
+                                }
+                              }}
                             >
                               <div className="cf-flow-row__top">
+                                {multiSelectMode && (
+                                  <span className="cf-flow-row__check" aria-hidden="true">
+                                    <input
+                                      type="checkbox"
+                                      tabIndex={-1}
+                                      checked={isChecked}
+                                      readOnly
+                                    />
+                                  </span>
+                                )}
                                 <span className="cf-flow-row__labels">
                                   {line1Nodes.length > 0 ? (
                                     line1Nodes

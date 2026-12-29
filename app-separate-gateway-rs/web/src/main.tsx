@@ -351,6 +351,24 @@ function App() {
     }
   };
 
+  const handleBatchDelete = async (ids: string[]) => {
+    if (!ids.length) return;
+    try {
+      const res = await api<{ deleted: number }>("/flows/batch-delete", {
+        method: "POST",
+        body: JSON.stringify({ ids }),
+      });
+      notify(`Deleted ${res.deleted} ${res.deleted === 1 ? "flow" : "flows"}`);
+      if (selectedId && ids.includes(selectedId)) {
+        navigate(servicePath("/"));
+        setDetail(null);
+      }
+      await loadFlows();
+    } catch (err) {
+      reportError(err);
+    }
+  };
+
   if (!session) {
     return (
       <div className="cf-login-shell">
@@ -443,6 +461,7 @@ function App() {
               onSelect={(id) => {
                 navigate(flowHref(id));
               }}
+              onBatchDelete={handleBatchDelete}
               onOffsetChange={setOffset}
             />
 

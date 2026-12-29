@@ -266,6 +266,9 @@ async fn main() -> Result<()> {
         .route("/logout", post(auth::logout))
         .route("/info", get(system_info))
         .route("/flows", get(list))
+        .route("/flows/batch-delete", post(batch_delete_flows))
+        .route("/flows/cleanup-count", get(cleanup_count))
+        .route("/flows/cleanup", post(cleanup_flows))
         .route("/flows/{id}", get(detail).delete(delete_flow))
         .route("/flows/{id}/body/{direction}", get(raw_body))
         .route("/facets", get(facets))
@@ -427,6 +430,60 @@ async fn delete_flow(
     check_mutation(&h)?;
     a.db.delete_flow(id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+#[derive(Deserialize)]
+struct BatchDeleteRequest {
+    ids: Vec<String>,
+}
+async fn batch_delete_flows(
+    State(a): State<App>,
+    h: HeaderMap,
+    Json(req): Json<BatchDeleteRequest>,
+) -> ApiResult<Json<serde_json::Value>> {
+    require(&a, &h).await?;
+    check_mutation(&h)?;
+    if req.ids.is_empty() {
+        return Err(bad("At least one flow id is required"));
+    }
+    if req.ids.len() > 1000 {
+        return Err(bad("Cannot delete more than 1000 flows at once"));
+    }
+    let deleted = a.db.delete_flows(req.ids).await?;
+    Ok(Json(json!({ "deleted": deleted })))
+}
+#[derive(Deserialize)]
+struct TimeRangeQuery {
+    from: Option<i64>,
+    to: Option<i64>,
+}
+async fn cleanup_count(
+    State(a): State<App>,
+    h: HeaderMap,
+    Query(q): Query<TimeRangeQuery>,
+) -> ApiResult<Json<serde_json::Value>> {
+    require(&a, &h).await?;
+    if let (Some(from), Some(to)) = (q.from, q.to) {
+        if from > to {
+            return Err(bad("Start time must be before end time"));
+        }
+    }
+    let count = a.db.count_flows_in_range(q.from, q.to).await?;
+    Ok(Json(json!({ "count": count })))
+}
+async fn cleanup_flows(
+    State(a): State<App>,
+    h: HeaderMap,
+    Json(req): Json<TimeRangeQuery>,
+) -> ApiResult<Json<serde_json::Value>> {
+    require(&a, &h).await?;
+    check_mutation(&h)?;
+    if let (Some(from), Some(to)) = (req.from, req.to) {
+        if from > to {
+            return Err(bad("Start time must be before end time"));
+        }
+    }
+    let deleted = a.db.delete_flows_in_range(req.from, req.to).await?;
+    Ok(Json(json!({ "deleted": deleted })))
 }
 async fn routes(State(a): State<App>, h: HeaderMap) -> ApiResult<Json<Vec<Route>>> {
     require(&a, &h).await?;

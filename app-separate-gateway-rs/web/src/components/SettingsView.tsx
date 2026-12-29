@@ -11,6 +11,12 @@ import { formatBuildTime } from "./VersionBadge";
 import { InfoHint } from "./InfoHint";
 import { SummarySettings } from "./SummarySettings";
 import type { SummaryVisibility } from "../summarySettings";
+import {
+  CLEANUP_PRESETS,
+  parseCleanupRange,
+  presetToInputRange,
+  type CleanupPreset,
+} from "../cleanupRange";
 
 type Scheme = "https" | "http";
 
@@ -242,12 +248,99 @@ export function SettingsView({
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [savingRowId, setSavingRowId] = useState<string | null>(null);
+  const [cleanupPreset, setCleanupPreset] = useState<CleanupPreset>("older_7d");
+  const [cleanupRange, setCleanupRange] = useState(() => presetToInputRange("older_7d"));
+  const [cleanupCount, setCleanupCount] = useState<number | null>(null);
+  const [cleanupCounting, setCleanupCounting] = useState(false);
+  const [cleanupDeleting, setCleanupDeleting] = useState(false);
+  const [cleanupError, setCleanupError] = useState("");
+  const [cleanupRevision, setCleanupRevision] = useState(0);
   const hostInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const pendingFocusId = useRef<string | null>(null);
 
   const origin = serviceOrigin();
   const proxyPrefix = settings?.proxy_prefix ?? "/proxy";
   const proxyPrefixInput = proxyPrefixDraft ?? proxyPrefix;
+  const parsedCleanup = parseCleanupRange(cleanupRange.from, cleanupRange.to);
+
+  useEffect(() => {
+    if (parsedCleanup.error) {
+      setCleanupCount(null);
+      setCleanupCounting(false);
+      return;
+    }
+    const controller = new AbortController();
+    const params = new URLSearchParams();
+    if (parsedCleanup.fromMs !== null) params.set("from", String(parsedCleanup.fromMs));
+    if (parsedCleanup.toMs !== null) params.set("to", String(parsedCleanup.toMs));
+    const qs = params.toString();
+    setCleanupCounting(true);
+    setCleanupError("");
+    api<{ count: number }>(`/flows/cleanup-count${qs ? `?${qs}` : ""}`, {
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setCleanupCount(res.count);
+        }
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setCleanupCount(null);
+          setCleanupError(err instanceof Error ? err.message : String(err));
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setCleanupCounting(false);
+        }
+      });
+    return () => controller.abort();
+  }, [parsedCleanup.fromMs, parsedCleanup.toMs, parsedCleanup.error, cleanupRevision]);
+
+  const applyCleanupPreset = (preset: Exclude<CleanupPreset, "custom">) => {
+    setCleanupPreset(preset);
+    setCleanupRange(presetToInputRange(preset));
+    setCleanupError("");
+  };
+
+  const handleCleanupDelete = async () => {
+    if (
+      parsedCleanup.error ||
+      cleanupCount === null ||
+      cleanupCount === 0 ||
+      cleanupCounting ||
+      cleanupDeleting
+    ) {
+      return;
+    }
+    if (
+      !window.confirm(
+        `Delete ${cleanupCount.toLocaleString()} ${cleanupCount === 1 ? "flow" : "flows"} matching the selected time range? This cannot be undone.`,
+      )
+    ) {
+      return;
+    }
+    setCleanupDeleting(true);
+    setCleanupError("");
+    try {
+      const res = await api<{ deleted: number }>("/flows/cleanup", {
+        method: "POST",
+        body: JSON.stringify({
+          from: parsedCleanup.fromMs,
+          to: parsedCleanup.toMs,
+        }),
+      });
+      notify(`Deleted ${res.deleted.toLocaleString()} ${res.deleted === 1 ? "flow" : "flows"}`);
+      setCleanupRevision((r) => r + 1);
+      onSaved();
+      await refresh(false);
+    } catch (err) {
+      setCleanupError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCleanupDeleting(false);
+    }
+  };
 
   const refresh = async (includeRoutes = true) => {
     if (includeRoutes) {
@@ -1085,6 +1178,112 @@ export function SettingsView({
             </div>
           </section>
         )}
+
+        {/* Data Cleanup */}
+        <section
+          id="settings-cleanup"
+          className={`cf-card cf-settings-block ${highlightedSection === "settings-cleanup" ? "is-targeted" : ""}`}
+        >
+          <div className="cf-card__head">
+            <h2>Data Cleanup</h2>
+            <p className="cf-muted">
+              Delete captured flows within a selected time range. Pending requests are preserved.
+            </p>
+          </div>
+
+          <div className="cf-cleanup-block">
+            <div className="cf-cleanup-row">
+              <span className="cf-kv-flat__label">Quick range</span>
+              <div className="cf-cleanup-presets" role="group" aria-label="Quick cleanup time range">
+                {CLEANUP_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={`cf-btn cf-btn--xs ${
+                      cleanupPreset === preset.id ? "cf-btn--primary" : ""
+                    }`}
+                    disabled={cleanupDeleting}
+                    onClick={() => applyCleanupPreset(preset.id)}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="cf-cleanup-row">
+              <span className="cf-kv-flat__label">Time range</span>
+              <div className="cf-cleanup-inputs">
+                <input
+                  type="datetime-local"
+                  className="cf-input cf-input--xs"
+                  aria-label="Cleanup from time"
+                  value={cleanupRange.from}
+                  disabled={cleanupDeleting}
+                  onChange={(e) => {
+                    setCleanupPreset("custom");
+                    setCleanupRange((prev) => ({ ...prev, from: e.target.value }));
+                  }}
+                />
+                <span className="cf-muted">–</span>
+                <input
+                  type="datetime-local"
+                  className="cf-input cf-input--xs"
+                  aria-label="Cleanup to time"
+                  value={cleanupRange.to}
+                  disabled={cleanupDeleting}
+                  onChange={(e) => {
+                    setCleanupPreset("custom");
+                    setCleanupRange((prev) => ({ ...prev, to: e.target.value }));
+                  }}
+                />
+              </div>
+            </div>
+
+            {(parsedCleanup.error || cleanupError) && (
+              <p className="cf-rp-row__status is-error" role="alert">
+                {parsedCleanup.error || cleanupError}
+              </p>
+            )}
+
+            <div className="cf-cleanup-footer">
+              <span className="cf-cleanup-summary cf-tabular" data-cleanup-count>
+                {parsedCleanup.error ? (
+                  "Invalid time range"
+                ) : cleanupCounting ? (
+                  "Counting matching flows…"
+                ) : cleanupCount !== null ? (
+                  <>
+                    <strong>{cleanupCount.toLocaleString()}</strong>{" "}
+                    {cleanupCount === 1 ? "flow" : "flows"} in range
+                  </>
+                ) : (
+                  "—"
+                )}
+              </span>
+
+              <button
+                type="button"
+                className="cf-btn cf-btn--danger cf-btn--sm"
+                disabled={
+                  Boolean(parsedCleanup.error) ||
+                  cleanupCounting ||
+                  cleanupDeleting ||
+                  cleanupCount === null ||
+                  cleanupCount === 0
+                }
+                onClick={() => void handleCleanupDelete()}
+              >
+                {cleanupDeleting
+                  ? "Deleting…"
+                  : cleanupCount !== null && cleanupCount > 0
+                    ? `Delete ${cleanupCount.toLocaleString()} ${cleanupCount === 1 ? "flow" : "flows"}`
+                    : "Delete"}
+              </button>
+            </div>
+          </div>
+        </section>
+
         <footer className="cf-settings-repository">
           <a
             className="cf-card cf-repo-card"

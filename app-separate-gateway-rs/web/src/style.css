@@ -355,6 +355,18 @@ select:focus-visible {
   height: 34px;
 }
 
+.cf-btn--danger {
+  background: var(--cf-bad-bg);
+  border-color: var(--cf-bad-border, rgba(220, 38, 38, 0.35));
+  color: var(--cf-bad-text);
+}
+
+.cf-btn--danger:hover:not(:disabled) {
+  background: var(--cf-bad-text);
+  border-color: var(--cf-bad-text);
+  color: #ffffff;
+}
+
 .cf-btn--danger-text {
   color: var(--cf-bad-text);
 }
@@ -1357,6 +1369,49 @@ select:focus-visible {
   background: var(--cf-accent);
 }
 
+/* Multi-select action bar inside List Pane */
+
+.cf-list-select-bar {
+  padding: 5px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background: var(--cf-surface-subtle);
+  border-bottom: 1px solid var(--cf-border);
+  font-size: 11.5px;
+  flex-shrink: 0;
+}
+
+.cf-list-select-bar__all {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--cf-text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.cf-list-select-bar__all input[type="checkbox"] {
+  margin: 0;
+  accent-color: var(--cf-accent);
+}
+
+.cf-list-select-bar__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cf-list-select-bar__hint {
+  font-size: 11px;
+  color: var(--cf-text-muted);
+}
+
+.cf-flow-scroll.is-multi-select {
+  user-select: none;
+}
+
 /* Collapsible Query Panel inside List Pane */
 
 .cf-list-filters {
@@ -1672,6 +1727,26 @@ select:focus-visible {
 
 .cf-flow-row.is-selected:hover {
   background: var(--cf-flow-selected-hover);
+}
+
+.cf-flow-row.is-checked {
+  background: var(--cf-accent-soft);
+}
+
+.cf-flow-row.is-checked:hover {
+  background: var(--cf-flow-selected-hover);
+}
+
+.cf-flow-row__check {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  pointer-events: none;
+}
+
+.cf-flow-row__check input[type="checkbox"] {
+  margin: 0;
+  accent-color: var(--cf-accent);
 }
 
 .cf-flow-row__top {
@@ -2831,6 +2906,66 @@ select:focus-visible {
   margin: 0;
   font-size: 11.5px;
   color: var(--cf-text-muted);
+}
+
+/* Settings Data Cleanup Block */
+
+.cf-cleanup-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cf-cleanup-row {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.cf-cleanup-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cf-cleanup-inputs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cf-cleanup-inputs .cf-input {
+  flex: 1 1 170px;
+  min-width: 0;
+  max-width: 220px;
+}
+
+.cf-cleanup-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--cf-border);
+}
+
+.cf-cleanup-summary {
+  font-size: 12.5px;
+  color: var(--cf-text-secondary);
+}
+
+.cf-cleanup-summary strong {
+  color: var(--cf-text);
+  font-weight: 600;
+}
+
+@media (max-width: 640px) {
+  .cf-cleanup-row {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
 }
 
 /* Mitmweb-style Reverse Proxy block (intentionally matches mitmweb Capture UI) */

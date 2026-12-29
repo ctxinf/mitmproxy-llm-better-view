@@ -627,6 +627,83 @@ def test_service_base_path():
             upstream.shutdown();upstream.server_close()
     print("PASS service mount path, relative assets, SPA deep links, redirects, cookie scope, dynamic proxy prefix and restart at root")
 
+def test_batch_delete_and_cleanup():
+    with tempfile.TemporaryDirectory(prefix="llmv-cleanup-") as tmp:
+        db = Path(tmp) / "flows.sqlite"
+        upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Mock)
+        thread = threading.Thread(target=upstream.serve_forever, daemon=True)
+        thread.start()
+        port = free_port()
+        try:
+            with server(tmp, db, port, password=PASSWORD):
+                # Auth required
+                assert request(port, "/_admin/flows/cleanup-count")[0] == 401
+                assert request(port, "/_admin/flows/batch-delete", "POST", {"ids": ["x"]})[0] == 401
+                assert request(port, "/_admin/flows/cleanup", "POST", {})[0] == 401
+
+                status, headers, _ = request(port, "/_admin/login", "POST", {"password": PASSWORD})
+                assert status == 200
+                cookie = headers["set-cookie"].split(";", 1)[0]
+
+                # CSRF check
+                assert request(port, "/_admin/flows/batch-delete", "POST", {"ids": ["x"]}, cookie, {"Origin": "https://evil.test"})[0] == 403
+                assert request(port, "/_admin/flows/cleanup", "POST", {}, cookie, {"Origin": "https://evil.test"})[0] == 403
+
+                # Validation checks
+                assert request(port, "/_admin/flows/batch-delete", "POST", {"ids": []}, cookie)[0] == 400
+                assert request(port, "/_admin/flows/cleanup-count?from=2000&to=1000", "GET", None, cookie)[0] == 400
+                assert request(port, "/_admin/flows/cleanup", "POST", {"from": 2000, "to": 1000}, cookie)[0] == 400
+
+                # Create route and 5 flows
+                route = {"name": "demo", "upstream": f"http://127.0.0.1:{upstream.server_port}", "enabled": True}
+                assert request(port, "/_admin/routes", "PUT", route, cookie)[0] == 204
+                for i in range(5):
+                    assert data(port, "/proxy/demo/v1/chat/completions", "POST", {"model": f"m{i}", "messages": []}, status=201)["ok"]
+
+                items = data(port, "/_admin/flows", cookie=cookie)["items"]
+                assert len(items) == 5
+
+                # Adjust timestamps in SQLite to test deterministic time ranges & pending preservation
+                base = 1_700_000_000_000
+                con = sqlite3.connect(db)
+                for idx, item in enumerate(items):
+                    con.execute("UPDATE flows SET started=? WHERE id=?", (base + idx * 10_000, item["id"]))
+                # Mark the newest flow (idx=4) as pending to verify it is never deleted
+                pending_id = items[4]["id"]
+                con.execute("UPDATE flows SET state='pending' WHERE id=?", (pending_id,))
+                con.commit()
+                con.close()
+
+                # Batch delete items[0], items[1], and pending_id -> should delete 2, preserve pending
+                res = data(port, "/_admin/flows/batch-delete", "POST", {"ids": [items[0]["id"], items[1]["id"], pending_id]}, cookie)
+                assert res["deleted"] == 2, res
+                remaining = data(port, "/_admin/flows", cookie=cookie)["items"]
+                assert len(remaining) == 3
+
+                # Cleanup count: all deletable (items[2] at +20s, items[3] at +30s; pending excluded)
+                assert data(port, "/_admin/flows/cleanup-count", cookie=cookie)["count"] == 2
+                # Range covering only items[2] (+20s)
+                c1 = data(port, f"/_admin/flows/cleanup-count?from={base + 15_000}&to={base + 25_000}", cookie=cookie)
+                assert c1["count"] == 1, c1
+
+                # Delete that range
+                d1 = data(port, "/_admin/flows/cleanup", "POST", {"from": base + 15_000, "to": base + 25_000}, cookie)
+                assert d1["deleted"] == 1, d1
+                assert data(port, "/_admin/flows/cleanup-count", cookie=cookie)["count"] == 1
+
+                # Delete all remaining deletable flows
+                d2 = data(port, "/_admin/flows/cleanup", "POST", {}, cookie)
+                assert d2["deleted"] == 1, d2
+                assert data(port, "/_admin/flows/cleanup-count", cookie=cookie)["count"] == 0
+
+                # Only pending flow remains
+                final_items = data(port, "/_admin/flows", cookie=cookie)["items"]
+                assert [f["id"] for f in final_items] == [pending_id]
+        finally:
+            upstream.shutdown()
+            upstream.server_close()
+    print("PASS batch-delete and time-range cleanup APIs (auth, CSRF, validation, pending preservation)")
+
 if __name__ == "__main__":
     main()
     test_default_database()
@@ -635,5 +712,6 @@ if __name__ == "__main__":
     test_message_count()
     test_proxy_prefix_and_spa()
     test_service_base_path()
+    test_batch_delete_and_cleanup()
     from relay_compat import run as verify_relays
     verify_relays(server, free_port, request, data)

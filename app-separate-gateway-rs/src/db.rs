@@ -686,4 +686,58 @@ impl Db {
         })
         .await
     }
+    pub async fn delete_flows(&self, ids: Vec<String>) -> Result<usize> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        self.call(move |c| {
+            let tx = c.transaction()?;
+            let mut deleted = 0usize;
+            for chunk in ids.chunks(500) {
+                let placeholders = vec!["?"; chunk.len()].join(",");
+                let sql = format!(
+                    "DELETE FROM flows WHERE state<>'pending' AND id IN ({placeholders})"
+                );
+                let args: Vec<SqlValue> = chunk.iter().cloned().map(SqlValue::from).collect();
+                deleted += tx.execute(&sql, params_from_iter(args.iter()))?;
+            }
+            tx.commit()?;
+            Ok(deleted)
+        })
+        .await
+    }
+    pub async fn count_flows_in_range(&self, from: Option<i64>, to: Option<i64>) -> Result<i64> {
+        self.call(move |c| {
+            let mut cond = vec!["state<>'pending'".to_string()];
+            let mut args = Vec::<SqlValue>::new();
+            if let Some(v) = from {
+                cond.push("started>=?".into());
+                args.push(v.into());
+            }
+            if let Some(v) = to {
+                cond.push("started<=?".into());
+                args.push(v.into());
+            }
+            let sql = format!("SELECT count(*) FROM flows WHERE {}", cond.join(" AND "));
+            Ok(c.query_row(&sql, params_from_iter(args.iter()), |r| r.get(0))?)
+        })
+        .await
+    }
+    pub async fn delete_flows_in_range(&self, from: Option<i64>, to: Option<i64>) -> Result<usize> {
+        self.call(move |c| {
+            let mut cond = vec!["state<>'pending'".to_string()];
+            let mut args = Vec::<SqlValue>::new();
+            if let Some(v) = from {
+                cond.push("started>=?".into());
+                args.push(v.into());
+            }
+            if let Some(v) = to {
+                cond.push("started<=?".into());
+                args.push(v.into());
+            }
+            let sql = format!("DELETE FROM flows WHERE {}", cond.join(" AND "));
+            Ok(c.execute(&sql, params_from_iter(args.iter()))?)
+        })
+        .await
+    }
 }
