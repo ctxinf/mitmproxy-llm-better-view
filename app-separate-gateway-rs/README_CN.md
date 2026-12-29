@@ -23,7 +23,7 @@ Windows x64：[下载 ZIP](https://github.com/ctxinf/mitmproxy-llm-better-view/r
 
 ```yaml
 services:
-  gateway:
+  llm-better-view-gateway:
     image: ghcr.io/ctxinf/llm-better-view-gateway:latest
     ports:
       - "127.0.0.1:9090:9090"
@@ -38,6 +38,8 @@ volumes:
 ```sh
 docker compose up -d
 ```
+
+从旧版 `gateway` 服务升级时，先用旧 Compose 文件停止并移除该服务，保留原项目和数据卷。
 
 打开 <http://127.0.0.1:9090> 设置管理员密码，在 **Settings** 修改路由、登录和捕获上限。CLI 可设置 `--db`、`--listen`、`--port`；首次启动可用 `--no-auth` 或环境变量 `LLMV_ADMIN_PASSWORD`。TLS 参数见 `--help`。
 

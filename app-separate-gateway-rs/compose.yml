@@ -1,5 +1,5 @@
 services:
-  gateway:
+  llm-better-view-gateway:
     image: ghcr.io/ctxinf/llm-better-view-gateway:latest
     ports:
       - "127.0.0.1:9090:9090"

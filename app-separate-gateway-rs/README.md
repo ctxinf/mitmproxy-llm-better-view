@@ -23,7 +23,7 @@ Windows x64: download the ZIP from [Releases](https://github.com/ctxinf/mitmprox
 
 ```yaml
 services:
-  gateway:
+  llm-better-view-gateway:
     image: ghcr.io/ctxinf/llm-better-view-gateway:latest
     ports:
       - "127.0.0.1:9090:9090"
@@ -38,6 +38,8 @@ volumes:
 ```sh
 docker compose up -d
 ```
+
+Upgrading from the old `gateway` service? Stop and remove it using the old Compose file first; keep the same project and data volume.
 
 Open <http://127.0.0.1:9090> and set the admin password. Change routes, authentication and capture limits in **Settings**. CLI options: `--db`, `--listen`, `--port`, `--no-auth` (first run), or `LLMV_ADMIN_PASSWORD` for initial setup. See `--help` for TLS options.
 
