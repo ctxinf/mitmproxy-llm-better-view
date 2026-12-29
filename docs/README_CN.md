@@ -14,7 +14,7 @@
 > [README](../app-separate-gateway-rs/README_CN.md)
 >
 > ```bash
-> curl -fsSL https://github.com/ctxinf/mitmproxy-llm-better-view/releases/download/llm-better-view-gateway-v0.4.1/install.sh | bash
+> curl -fsSL https://github.com/ctxinf/mitmproxy-llm-better-view/releases/download/llm-better-view-gateway-v0.4.2/install.sh | bash
 > ```
 >
 > ![独立 Gateway 中的 LLM 示例流量](./gateway-preview.png)
