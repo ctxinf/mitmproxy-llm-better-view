@@ -74,3 +74,37 @@ test("Gemini wrapper normalization and raw fallback", () => {
     "not json",
   );
 });
+
+test("Claude SSE uses the latest reported cumulative input, output and cache usage", () => {
+  const event = (type: string, fields: object) =>
+    `event: ${type}\ndata: ${JSON.stringify({ type, ...fields })}\n\n`;
+  const stream = (initial: object, ...updates: object[]) =>
+    event("message_start", {
+      message: { id: "msg_test", model: "claude-test", role: "assistant",
+        stop_reason: null, stop_sequence: null, usage: initial },
+    }) + updates.map(usage =>
+      event("message_delta", { delta: {}, usage }),
+    ).join("") + event("message_stop", {});
+  const usageOf = (text: string) => {
+    const result = parseContent("claude", text, "response", true);
+    assert.equal(result.error, undefined);
+    return (result.data as { usage: unknown }).usage;
+  };
+  assert.deepEqual(usageOf(stream(
+    { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0 },
+    { output_tokens: 12, input_tokens: 144 },
+    { output_tokens: 26, cache_read_input_tokens: 20, cache_creation_input_tokens: 8 },
+    { input_tokens: null, output_tokens: "invalid", cache_read_input_tokens: null },
+  )), {
+    input_tokens: 144, output_tokens: 26,
+    cache_read_input_tokens: 20, cache_creation_input_tokens: 8,
+  });
+  assert.deepEqual(usageOf(stream(
+    { input_tokens: 17, output_tokens: 1, cache_read_input_tokens: 12, cache_creation_input_tokens: 5 },
+    { output_tokens: 4 },
+    { output_tokens: 0 },
+  )), {
+    input_tokens: 17, output_tokens: 0,
+    cache_read_input_tokens: 12, cache_creation_input_tokens: 5,
+  });
+});

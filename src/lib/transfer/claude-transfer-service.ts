@@ -1,5 +1,5 @@
 import type { Flow, TransferResult, ITransferService } from './types';
-import type { ClaudeResponse, ResponseContentBlock } from '../../types/claude/claude-response';
+import type { ClaudeResponse, ResponseContentBlock, Usage } from '../../types/claude/claude-response';
 import type {
   SSEEvent,
   SSEEventData,
@@ -37,6 +37,7 @@ interface AggregatedMessageState {
   inputTokens: number;
   outputTokens: number;
   cacheReadInputTokens?: number;
+  cacheCreationInputTokens?: number;
   contentBlocks: Map<number, AggregatedContentBlockState>;
 }
 
@@ -196,10 +197,25 @@ export class ClaudeTransferService implements ITransferService {
         input_tokens: state.inputTokens,
         output_tokens: state.outputTokens,
         cache_read_input_tokens: state.cacheReadInputTokens,
+        cache_creation_input_tokens: state.cacheCreationInputTokens,
       },
     };
 
     return result;
+  }
+
+  /**
+   * message_delta usage counts are cumulative, not increments. A gateway may
+   * send its input/cache estimates only in a later event; absent values must
+   * leave earlier reports intact.
+   */
+  private mergeUsage(state: AggregatedMessageState, usage?: Partial<Usage>): void {
+    const count = (value: unknown): value is number =>
+      typeof value === 'number' && Number.isFinite(value) && value >= 0;
+    if (count(usage?.input_tokens)) state.inputTokens = usage.input_tokens;
+    if (count(usage?.output_tokens)) state.outputTokens = usage.output_tokens;
+    if (count(usage?.cache_read_input_tokens)) state.cacheReadInputTokens = usage.cache_read_input_tokens;
+    if (count(usage?.cache_creation_input_tokens)) state.cacheCreationInputTokens = usage.cache_creation_input_tokens;
   }
 
   /**
@@ -216,9 +232,7 @@ export class ClaudeTransferService implements ITransferService {
         state.role = messageStart.message.role;
         state.stopReason = messageStart.message.stop_reason;
         state.stopSequence = messageStart.message.stop_sequence;
-        state.inputTokens = messageStart.message.usage.input_tokens;
-        state.outputTokens = messageStart.message.usage.output_tokens;
-        state.cacheReadInputTokens = messageStart.message.usage.cache_read_input_tokens;
+        this.mergeUsage(state, messageStart.message.usage);
         break;
       }
 
@@ -294,7 +308,7 @@ export class ClaudeTransferService implements ITransferService {
         if (messageDelta.delta.stop_sequence !== undefined) {
           state.stopSequence = messageDelta.delta.stop_sequence;
         }
-        state.outputTokens = messageDelta.usage.output_tokens;
+        this.mergeUsage(state, messageDelta.usage);
         break;
       }
     }
