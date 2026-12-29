@@ -4,6 +4,7 @@ import { copyText } from "../hooks";
 import type { Detail, Route, Standard } from "../types";
 import { labels } from "../types";
 import { buildRouteMapping, flowStatusClass } from "./FlowListPane";
+import { ScrollJumpButtons } from "./ScrollJumpButtons";
 
 import { flowHref, type HttpSubTab } from "../navigation";
 
@@ -356,6 +357,7 @@ export function HttpDevToolsView({
   onSubTabChange: (tab: HttpSubTab) => void;
 }) {
   const mapping = buildRouteMapping(flow, routeMap, proxyPrefix);
+  const bodyRef = useRef<HTMLDivElement>(null);
 
   const durationMs =
     flow.finished !== null ? Math.max(0, flow.finished - flow.started) : null;
@@ -400,7 +402,8 @@ export function HttpDevToolsView({
         ))}
       </div>
 
-      <div className="dt-body">
+      <div className="dt-stage">
+        <div className="dt-body" ref={bodyRef}>
         {subTab === "headers" && (
           <div className="dt-headers">
             <DevToolsSection title="General" defaultOpen>
@@ -580,6 +583,8 @@ export function HttpDevToolsView({
             </dl>
           </div>
         )}
+        </div>
+        <ScrollJumpButtons scrollRef={bodyRef} watchKey={`${flow.id}:http:${subTab}`} />
       </div>
     </div>
   );

@@ -177,7 +177,7 @@ def run():
                       return !!el?.closest('.cf-list-pane');
                     }""")
                 else:
-                    assert list_rect["y"] == 0
+                    assert list_rect["y"] == 36, list_rect
                 nav_width = nav.bounding_box()["width"]
                 assert 24 <= nav_width <= 35, (width, direction, nav_width)
                 gutter = page.locator(".cf-visual-stage").bounding_box()["width"] - page.locator(".cf-visual-content").bounding_box()["width"]

@@ -64,10 +64,17 @@ export function FloatingMessageNav({ watchKey, contentRef }: {
   }, [watchKey, contentRef]);
 
   useEffect(() => {
+    const container = contentRef.current;
+    if (!container) {
+      setVisible(false);
+      return;
+    }
+
     const onScroll = () => {
-      setVisible(window.scrollY > 180);
+      const scrolled = container.scrollTop > 180 || window.scrollY > 180;
+      setVisible(scrolled);
       if (entries.length === 0) return;
-      const anchorY = 120;
+      const anchorY = Math.max(container.getBoundingClientRect().top, 0) + 80;
       let best = 0;
       for (let i = 0; i < entries.length; i++) {
         const rect = entries[i].el.getBoundingClientRect();
@@ -81,9 +88,13 @@ export function FloatingMessageNav({ watchKey, contentRef }: {
     };
 
     onScroll();
+    container.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, [entries]);
+    return () => {
+      container.removeEventListener("scroll", onScroll);
+      window.removeEventListener("scroll", onScroll);
+    };
+  }, [entries, contentRef, watchKey]);
 
   const slots = useMemo(() => buildWindowedSlots(entries, curPos), [entries, curPos]);
 

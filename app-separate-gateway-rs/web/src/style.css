@@ -1240,19 +1240,24 @@ select:focus-visible {
    ========================================================================== */
 
 .cf-workspace {
-  flex: 1;
+  height: calc(100vh - 36px - 22px);
+  min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
 .cf-workspace__error {
   padding: 6px 10px 0;
+  flex-shrink: 0;
 }
 
 .cf-split {
   flex: 1;
+  min-height: 0;
   display: flex;
   align-items: stretch;
+  overflow: hidden;
 }
 
 .cf-splitter {
@@ -1261,7 +1266,7 @@ select:focus-visible {
   flex-shrink: 0;
   display: flex;
   justify-content: center;
-  align-items: flex-start;
+  align-items: center;
   cursor: col-resize;
   background: var(--cf-border);
   background-clip: content-box;
@@ -1277,8 +1282,6 @@ select:focus-visible {
 }
 
 .cf-splitter__grip {
-  position: sticky;
-  top: calc(50vh - 17px);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1310,11 +1313,10 @@ select:focus-visible {
   flex-direction: column;
   min-width: 240px;
   background: var(--cf-surface);
-  position: sticky;
-  top: 0;
+  position: relative;
   z-index: 15; /* Keep inspector-local hover tools below the sidebar. */
-  height: calc(100vh - 36px);
-  align-self: flex-start;
+  height: 100%;
+  align-self: stretch;
   overflow: hidden;
 }
 
@@ -2017,15 +2019,19 @@ select:focus-visible {
 .cf-detail-pane {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
   background: var(--cf-bg);
 }
 
 .cf-inspector {
   flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
 .cf-inspector__head {
@@ -2276,7 +2282,11 @@ select:focus-visible {
 
 .cf-inspector__body {
   flex: 1;
-  padding: 6px 8px 20px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
 }
 
 .cf-inspector__body.is-devtools {
@@ -2287,17 +2297,71 @@ select:focus-visible {
 
 /* Full width — NO max-width restriction! */
 .cf-visual-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
   width: 100%;
   max-width: none;
   margin: 0;
   display: flex;
-  align-items: flex-start;
+  align-items: stretch;
   gap: 2px;
+  overflow: hidden;
 }
 
 .cf-visual-content {
   flex: 1 1 0;
   min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 8px 20px;
+}
+
+.cf-scroll-jump {
+  position: absolute;
+  right: 4px;
+  bottom: 10px;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(4px);
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.cf-scroll-jump.is-visible {
+  opacity: 0.72;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+.cf-scroll-jump.is-visible:hover,
+.cf-scroll-jump.is-visible:focus-within {
+  opacity: 1;
+}
+
+.cf-scroll-jump__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--cf-border-strong);
+  background: var(--cf-surface);
+  color: var(--cf-text-secondary);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.cf-scroll-jump__btn:hover {
+  background: var(--cf-surface-hover);
+  border-color: var(--cf-accent);
+  color: var(--cf-accent-text);
 }
 
 .cf-other-stage {
@@ -2383,8 +2447,18 @@ select:focus-visible {
   background: var(--cf-focus);
 }
 
-.dt-body {
+.dt-stage {
+  position: relative;
   flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: stretch;
+  overflow: hidden;
+}
+
+.dt-body {
+  flex: 1 1 0;
+  min-width: 0;
   min-height: 0;
   overflow-y: auto;
   padding-bottom: 28px;
@@ -4280,19 +4354,19 @@ select:focus-visible {
   color: var(--cf-text-muted);
 }
 
-/* Sticky message navigator in its own gutter: never intersects the content tools. */
+/* Message navigator in its own right gutter: never intersects the content tools. */
 .cf-float-nav {
-  position: sticky;
-  top: max(12px, calc(50vh - 180px));
+  align-self: center;
   flex: 0 0 auto;
   min-width: 0;
   font: 11px var(--cf-font-mono);
-  max-height: min(360px, calc(50vh - 12px));
+  max-height: min(360px, calc(100% - 88px));
+  margin-bottom: 36px;
   display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: 1px;
-  padding: 2px 0;
+  padding: 2px 4px 2px 0;
   background: transparent;
   border: none;
   box-shadow: none;
@@ -4619,8 +4693,40 @@ select:focus-visible {
    ========================================================================== */
 
 @media (max-width: 820px) {
+  .cf-workspace {
+    height: auto;
+    overflow: visible;
+  }
+
   .cf-split {
     flex-direction: column;
+    overflow: visible;
+  }
+
+  .cf-detail-pane,
+  .cf-inspector,
+  .cf-inspector__body,
+  .cf-visual-stage,
+  .dt-stage {
+    overflow: visible;
+  }
+
+  .cf-visual-content,
+  .dt-body {
+    overflow-y: visible;
+  }
+
+  .cf-float-nav {
+    position: sticky;
+    top: max(12px, calc(50vh - 180px));
+    align-self: flex-start;
+    max-height: min(360px, calc(50vh - 12px));
+    margin-bottom: 0;
+    padding-right: 0;
+  }
+
+  .cf-scroll-jump {
+    display: none;
   }
 
   /* In a single-column layout, a sticky full-width list overlaps the

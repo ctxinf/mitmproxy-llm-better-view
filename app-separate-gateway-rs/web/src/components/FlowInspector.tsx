@@ -5,6 +5,7 @@ import type { Detail, Route, Standard } from "../types";
 import { labels } from "../types";
 import { buildRouteMapping, flowStatusClass } from "./FlowListPane";
 import { FloatingMessageNav } from "./FloatingMessageNav";
+import { ScrollJumpButtons } from "./ScrollJumpButtons";
 import { HttpDevToolsView } from "./HttpDevToolsView";
 import { ProviderIcon } from "./ProviderIcon";
 import type { HostIcons } from "../hostIcons";
@@ -518,6 +519,7 @@ export function FlowInspector({
             {showFloatNav && (
               <FloatingMessageNav contentRef={contentRef} watchKey={`${flow.id}:${activeTab}:${effectiveStandard}`} />
             )}
+            <ScrollJumpButtons scrollRef={contentRef} watchKey={`${flow.id}:${activeTab}:${effectiveStandard}`} />
           </div>
         )}
       </div>
