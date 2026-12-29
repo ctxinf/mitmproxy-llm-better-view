@@ -12,6 +12,7 @@ import {
   type Facets,
   type FlowList,
   type GroupMode,
+  type NonTargetApiMode,
   type Route,
   type Session,
   type Settings,
@@ -89,13 +90,17 @@ function App() {
   const [gapMinutes, setGapMinutes] = useState(30);
 
   const [groupMode, setGroupMode] = useLocalStorageState<GroupMode>("llmv:v2:groupMode", "none");
+  const [nonTargetApiMode, setNonTargetApiMode] = useLocalStorageState<NonTargetApiMode>(
+    "llmv:v1:nonTargetApiMode",
+    "none",
+  );
   const [savedDisplayLayout, setDisplayLayout] = useLocalStorageState<DisplayLayout>(
     "llmv:v7:displayLayout",
     DEFAULT_DISPLAY_LAYOUT,
   );
   const displayLayout = useMemo(() => migrateDisplayLayout(savedDisplayLayout), [savedDisplayLayout]);
   const [savedSummaryVisibility, setSummaryVisibility] = useLocalStorageState<SummaryVisibility>(
-    "llmv:v1:summaryVisibility",
+    "llmv:v2:summaryVisibility",
     DEFAULT_SUMMARY_VISIBILITY,
   );
   const summaryVisibility = useMemo(
@@ -109,10 +114,20 @@ function App() {
   const splitRef = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState(false);
 
+  const changeNonTargetApiMode = useCallback(
+    (next: NonTargetApiMode) => {
+      if (next === "hide" || nonTargetApiMode === "hide") setOffset(0);
+      setNonTargetApiMode(next);
+    },
+    [nonTargetApiMode, setNonTargetApiMode],
+  );
+
   const resetDisplay = useCallback(() => {
     setGroupMode("none");
+    if (nonTargetApiMode === "hide") setOffset(0);
+    setNonTargetApiMode("none");
     setDisplayLayout(DEFAULT_DISPLAY_LAYOUT);
-  }, [setGroupMode, setDisplayLayout]);
+  }, [setGroupMode, nonTargetApiMode, setNonTargetApiMode, setDisplayLayout]);
 
   const refreshSession = useCallback(() => {
     setBootError("");
@@ -160,10 +175,11 @@ function App() {
     if (apiKey) q.set("key", apiKey);
     if (model) q.set("model", model);
     if (standard) q.set("standard", standard);
+    if (nonTargetApiMode === "hide" && standard !== "other") q.set("exclude_other", "true");
     if (from) q.set("from", String(new Date(from).getTime()));
     if (to) q.set("to", String(new Date(to).getTime()));
     return q.toString();
-  }, [host, apiKey, model, standard, from, to, offset, pageSize]);
+  }, [host, apiKey, model, standard, nonTargetApiMode, from, to, offset, pageSize]);
 
   const reportError = useCallback(
     (err: unknown) => {
@@ -289,9 +305,17 @@ function App() {
   const timeGroup = groupMode === "time";
   const sessionGroup = groupMode === "session";
 
+  const visibleItems = useMemo(
+    () =>
+      nonTargetApiMode === "hide" && standard !== "other"
+        ? data.items.filter((item) => item.standard !== "other")
+        : data.items,
+    [data.items, nonTargetApiMode, standard],
+  );
+
   const groups = useMemo(
-    () => groupFlows(data.items, timeGroup, sessionGroup, gapMinutes),
-    [data.items, timeGroup, sessionGroup, gapMinutes],
+    () => groupFlows(visibleItems, timeGroup, sessionGroup, gapMinutes),
+    [visibleItems, timeGroup, sessionGroup, gapMinutes],
   );
 
   const hasAnyFilter = Boolean(host || apiKey || model || standard || from || to);
@@ -360,7 +384,8 @@ function App() {
         refreshing={refreshing}
         live={live}
         pollSeconds={pollSeconds}
-        routeCount={routes.length}
+        routes={routes}
+        proxyPrefix={proxyPrefix}
         onLiveChange={setLive}
         onRefresh={loadFlows}
       />
@@ -378,11 +403,11 @@ function App() {
               groups={groups}
               proxyPrefix={proxyPrefix}
               hostIcons={hostIcons}
-              total={data.total}
+              total={Math.max(0, data.total - (data.items.length - visibleItems.length))}
               offset={offset}
               pageSize={pageSize}
               onPageSizeChange={changePageSize}
-              itemCount={data.items.length}
+              itemCount={visibleItems.length}
               selectedId={selectedId}
               facets={facets}
               standard={standard}
@@ -401,6 +426,8 @@ function App() {
               onClearFilters={clearFilters}
               groupMode={groupMode}
               onGroupModeChange={setGroupMode}
+              nonTargetApiMode={nonTargetApiMode}
+              onNonTargetApiModeChange={changeNonTargetApiMode}
               gapMinutes={gapMinutes}
               displayLayout={displayLayout}
               onDisplayLayoutChange={setDisplayLayout}

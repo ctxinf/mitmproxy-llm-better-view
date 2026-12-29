@@ -7,6 +7,7 @@ export type Standard =
 
 export type StandardFilter = Standard | "openai-family" | "";
 export type GroupMode = "none" | "time" | "session";
+export type NonTargetApiMode = "none" | "dim" | "hide";
 export type DisplayFieldId =
   | "time"
   | "icon"

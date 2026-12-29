@@ -341,22 +341,20 @@ pub fn classify(url: &Url, headers: &HeaderMap, body: &[u8], salt: &[u8]) -> Met
     let input = request_payload(&parsed);
     let path = url.path().to_ascii_lowercase();
     let contains = |name: &str| input.get(name).is_some();
+    let trimmed_path = path.trim_end_matches('/');
     // Match existing Vue judge.ts, keeping Responses separate from Chat Completions.
     let standard =
-        if path.trim_end_matches('/').ends_with("/responses") || path.contains("/responses/") {
+        if trimmed_path.ends_with("/responses") {
             "openai-response"
-        } else if path.contains("/chat/completions")
-            || path.trim_end_matches('/').ends_with("/completions")
-        {
+        } else if path.contains("/chat/completions") || trimmed_path.ends_with("/completions") {
             "openai"
-        } else if path.contains("/v1/messages")
-            || path.contains("/v1/complete")
-            || header(headers, "anthropic-version").is_some()
+        } else if trimmed_path.ends_with("/v1/messages")
+            || trimmed_path.ends_with("/v1/complete")
+            || (header(headers, "anthropic-version").is_some() && contains("messages"))
         {
             "claude"
         } else if path.contains(":generatecontent")
             || path.contains(":streamgeneratecontent")
-            || path.contains("gemini")
             || contains("contents")
         {
             "gemini"

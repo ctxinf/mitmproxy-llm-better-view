@@ -20,6 +20,52 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
 }
 
+function asRecord(v: unknown): Record<string, unknown> | null {
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+}
+
+function asNonEmptyString(v: unknown): string {
+  return typeof v === "string" && v.trim().length > 0 ? v.trim() : "";
+}
+
+function asNum(v: unknown): number {
+  return typeof v === "number" && Number.isFinite(v) ? v : 0;
+}
+
+export function extractEffort(req: Record<string, unknown> | null): string {
+  if (!req) return "";
+  const inner = asRecord(req.request) ?? req;
+  const reasoning = asRecord(inner.reasoning) ?? asRecord(req.reasoning);
+  const outputConfig = asRecord(inner.output_config) ?? asRecord(req.output_config);
+  const thinking = asRecord(inner.thinking) ?? asRecord(req.thinking);
+  const genConfig = asRecord(inner.generationConfig);
+  const thinkingConfig = asRecord(genConfig?.thinkingConfig) ?? asRecord(inner.thinkingConfig);
+
+  const direct =
+    asNonEmptyString(inner.effort) ||
+    asNonEmptyString(req.effort) ||
+    asNonEmptyString(inner.reasoning_effort) ||
+    asNonEmptyString(req.reasoning_effort) ||
+    asNonEmptyString(reasoning?.effort) ||
+    asNonEmptyString(outputConfig?.effort) ||
+    asNonEmptyString(thinking?.effort) ||
+    asNonEmptyString(thinkingConfig?.effort);
+  if (direct) return direct;
+
+  const geminiLevel = asNonEmptyString(thinkingConfig?.thinkingLevel);
+  if (geminiLevel) return geminiLevel.toLowerCase();
+
+  return "";
+}
+
+function formatTokensWithCache(total: number, cached: number, inputTotal: number): string {
+  if (cached > 0 && inputTotal > 0) {
+    const pct = Math.min(100, Math.round((cached / inputTotal) * 100));
+    return `${total.toLocaleString()} (${pct}% cache)`;
+  }
+  return total.toLocaleString();
+}
+
 export function extractSummary(
   standard: Standard,
   reqData: unknown,
@@ -27,18 +73,21 @@ export function extractSummary(
   sseEvents: number,
   fallbackModel: string,
 ) {
-  const req = reqData && typeof reqData === "object" ? (reqData as Record<string, unknown>) : null;
-  const res = resData && typeof resData === "object" ? (resData as Record<string, unknown>) : null;
+  const req = asRecord(reqData);
+  const res = asRecord(resData);
 
-  const meta = res?.meta && typeof res.meta === "object" ? res.meta as Record<string, unknown> : null;
-  const eventCount = sseEvents || (typeof meta?.event_count === "number" ? meta.event_count : 0);
+  const meta = asRecord(res?.meta);
+  const eventCount = sseEvents || asNum(meta?.event_count);
   const model =
     (typeof req?.model === "string" && req.model) ||
     (typeof res?.model === "string" && res.model) ||
     fallbackModel;
+  const effort = extractEffort(req);
 
   const reqParts: SummaryPart[] = [];
   const resParts: SummaryPart[] = [];
+
+  if (effort) reqParts.push(summaryPart("effort", effort));
 
   if (standard === "openai") {
     if (req) {
@@ -50,8 +99,14 @@ export function extractSummary(
     }
     if (res) {
       const choices = Array.isArray(res.choices) ? res.choices : [];
-      const usage = res.usage as Record<string, unknown> | undefined;
-      const tokens = typeof usage?.total_tokens === "number" ? usage.total_tokens : 0;
+      const usage = asRecord(res.usage);
+      const tokens = asNum(usage?.total_tokens);
+      const promptDetails = asRecord(usage?.prompt_tokens_details);
+      const cached =
+        asNum(promptDetails?.cached_tokens) ||
+        asNum(usage?.cached_tokens) ||
+        asNum(usage?.prompt_cache_hit_tokens);
+      const promptTokens = asNum(usage?.prompt_tokens);
       const finish = [
         ...new Set(
           choices
@@ -60,7 +115,9 @@ export function extractSummary(
         ),
       ].join(", ");
       resParts.push(summaryPart("choices", choices.length));
-      if (tokens > 0) resParts.push(summaryPart("tokens", tokens.toLocaleString()));
+      if (tokens > 0) {
+        resParts.push(summaryPart("tokens", formatTokensWithCache(tokens, cached, promptTokens)));
+      }
       if (finish) resParts.push(summaryPart("finish", finish));
       if (eventCount > 0) resParts.push(summaryPart("sse_events", eventCount));
     }
@@ -74,15 +131,18 @@ export function extractSummary(
       reqParts.push(summaryPart("stream", req.stream ? "true" : "false"));
     }
     if (res) {
-      const target = (res.response && typeof res.response === "object"
-        ? res.response
-        : res) as Record<string, unknown>;
+      const target = asRecord(res.response) ?? res;
       const output = Array.isArray(target.output) ? target.output.length : 0;
-      const usage = target.usage as Record<string, unknown> | undefined;
-      const tokens = typeof usage?.total_tokens === "number" ? usage.total_tokens : 0;
+      const usage = asRecord(target.usage);
+      const tokens = asNum(usage?.total_tokens);
+      const inputDetails = asRecord(usage?.input_tokens_details) ?? asRecord(usage?.prompt_tokens_details);
+      const cached = asNum(inputDetails?.cached_tokens) || asNum(usage?.cached_tokens);
+      const inputTokens = asNum(usage?.input_tokens) || asNum(usage?.prompt_tokens);
       const status = typeof target.status === "string" ? target.status : "";
       if (output > 0) resParts.push(summaryPart("outputs", output));
-      if (tokens > 0) resParts.push(summaryPart("tokens", tokens.toLocaleString()));
+      if (tokens > 0) {
+        resParts.push(summaryPart("tokens", formatTokensWithCache(tokens, cached, inputTokens)));
+      }
       if (status) resParts.push(summaryPart("status", status));
       if (eventCount > 0) resParts.push(summaryPart("sse_events", eventCount));
     }
@@ -96,33 +156,36 @@ export function extractSummary(
     }
     if (res) {
       const content = Array.isArray(res.content) ? res.content.length : 0;
-      const usage = res.usage as Record<string, unknown> | undefined;
-      const total =
-        (typeof usage?.input_tokens === "number" ? usage.input_tokens : 0) +
-        (typeof usage?.output_tokens === "number" ? usage.output_tokens : 0);
+      const usage = asRecord(res.usage);
+      const inputTokens = asNum(usage?.input_tokens);
+      const cacheRead = asNum(usage?.cache_read_input_tokens);
+      const cacheCreate = asNum(usage?.cache_creation_input_tokens);
+      const outputTokens = asNum(usage?.output_tokens);
+      const totalInput = inputTokens + cacheRead + cacheCreate;
+      const total = totalInput + outputTokens;
       const stop = typeof res.stop_reason === "string" ? res.stop_reason : "";
       if (content > 0) resParts.push(summaryPart("blocks", content));
-      if (total > 0) resParts.push(summaryPart("tokens", total.toLocaleString()));
+      if (total > 0) {
+        resParts.push(summaryPart("tokens", formatTokensWithCache(total, cacheRead, totalInput)));
+      }
       if (stop) resParts.push(summaryPart("stop_reason", stop));
       if (eventCount > 0) resParts.push(summaryPart("sse_events", eventCount));
     }
   } else if (standard === "gemini") {
     if (req) {
-      const inner = (req.request && typeof req.request === "object"
-        ? req.request
-        : req) as Record<string, unknown>;
+      const inner = asRecord(req.request) ?? req;
       const contents = Array.isArray(inner.contents) ? inner.contents.length : 0;
       const tools = Array.isArray(inner.tools) ? inner.tools.length : 0;
       reqParts.push(summaryPart("contents", contents));
       if (tools > 0) reqParts.push(summaryPart("tools", tools));
     }
     if (res) {
-      const inner = (res.response && typeof res.response === "object"
-        ? res.response
-        : res) as Record<string, unknown>;
+      const inner = asRecord(res.response) ?? res;
       const candidates = Array.isArray(inner.candidates) ? inner.candidates : [];
-      const usage = inner.usageMetadata as Record<string, unknown> | undefined;
-      const total = typeof usage?.totalTokenCount === "number" ? usage.totalTokenCount : 0;
+      const usage = asRecord(inner.usageMetadata);
+      const total = asNum(usage?.totalTokenCount);
+      const cached = asNum(usage?.cachedContentTokenCount);
+      const promptTokens = asNum(usage?.promptTokenCount);
       const finish = [
         ...new Set(
           candidates
@@ -131,7 +194,9 @@ export function extractSummary(
         ),
       ].join(", ");
       resParts.push(summaryPart("candidates", candidates.length));
-      if (total > 0) resParts.push(summaryPart("tokens", total.toLocaleString()));
+      if (total > 0) {
+        resParts.push(summaryPart("tokens", formatTokensWithCache(total, cached, promptTokens)));
+      }
       if (finish) resParts.push(summaryPart("finish", finish));
       if (eventCount > 0) resParts.push(summaryPart("sse_events", eventCount));
     }
@@ -171,6 +236,8 @@ export function FlowInspector({
   const contentRef = useRef<HTMLDivElement>(null);
   const [overrideStandard, setOverrideStandard] = useState<Standard | "">("");
   const [protocolModalOpen, setProtocolModalOpen] = useState(false);
+  const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
+  const actionsMenuRef = useRef<HTMLDivElement>(null);
 
   const effectiveStandard: Standard = overrideStandard || flow.standard;
   const isResSse = flow.content_type.toLowerCase().includes("text/event-stream");
@@ -227,29 +294,67 @@ export function FlowInspector({
     return () => window.removeEventListener("keydown", onKey);
   }, [protocolModalOpen]);
 
+  useEffect(() => {
+    if (!actionsMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (actionsMenuRef.current && !actionsMenuRef.current.contains(e.target as Node)) {
+        setActionsMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setActionsMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [actionsMenuOpen]);
+
   const isTruncated =
     (activeTab === "request" && flow.req_truncated) ||
     (activeTab === "response" && flow.res_truncated);
 
+  const orderedSummaryParts = useMemo(() => {
+    const raw: SummaryPart[] = [
+      ...(summary.model ? [summaryPart("model", summary.model)] : []),
+      ...summary.reqParts,
+      ...summary.resParts,
+      ...(flow.key_mask ? [summaryPart("api_key", flow.key_mask)] : []),
+    ];
+    const rank: Record<string, number> = {
+      model: 1,
+      effort: 2,
+      stream: 3,
+      tokens: 4,
+      messages: 5,
+      inputs: 5,
+      contents: 5,
+      tools: 6,
+      choices: 7,
+      outputs: 7,
+      blocks: 7,
+      candidates: 7,
+      finish: 8,
+      status: 8,
+      stop_reason: 8,
+      sse_events: 9,
+      api_key: 10,
+    };
+    return [...raw].sort((a, b) => (rank[a.id] ?? 99) - (rank[b.id] ?? 99));
+  }, [summary, flow.key_mask]);
+
   return (
     <section className="cf-inspector">
       {/* Merged compact 2-line header:
-          Line 1: [status] [protocol icon] POST <full endpoint/path> [duration] ... [delete]
-          Line 2: <timestamp> (no left margin)   <model & req/res summary>   <masked apikey> */}
+          Line 1: [host icon] POST <full endpoint/path> [duration] [status] ... [▾ type-icon api-type] [⋮]
+          Line 2: <timestamp> | <model> <effort> <stream> <tokens> ... <masked apikey> */}
       <div className="cf-inspector__head">
         <div className="cf-inspector__title-row">
-          <span className={`cf-status-pill ${flowStatusClass(flow)}`}>
-            {flow.status ?? "…"}
-          </span>
-
-          <button
-            type="button"
-            className={`cf-protocol-trigger ${overrideStandard ? "is-overridden" : ""}`}
-            title={`Protocol: ${labels[effectiveStandard]}${overrideStandard ? " (manual override)" : " (auto)"} — Click to switch`}
-            onClick={() => setProtocolModalOpen(true)}
-          >
+          <span className="cf-inspector__host-icon" title={flow.host || labels[effectiveStandard]}>
             <ProviderIcon standard={effectiveStandard} size={16} host={flow.host} hostIcons={hostIcons} />
-          </button>
+          </span>
 
           <div className="cf-inspector__endpoint" title={mapping.summary}>
             <span className="cf-method cf-method--lg">{flow.method}</span>
@@ -258,26 +363,69 @@ export function FlowInspector({
 
           <span className="cf-tabular cf-inspector__dur">{durationLabel}</span>
 
-          <button
-            type="button"
-            className="cf-icon-btn cf-icon-btn--xs cf-icon-btn--danger cf-inspector__del"
-            title="Delete flow"
-            onClick={() => {
-              if (window.confirm("Delete this captured flow from SQLite?")) {
-                onDelete(flow.id);
-              }
-            }}
-          >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path
-                d="M3.5 4.5h9m-7.5 0 .6 8a1 1 0 0 0 1 .92h2.8a1 1 0 0 0 1-.92l.6-8M6.25 4.5V3.25a.75.75 0 0 1 .75-.75h2a.75.75 0 0 1 .75.75V4.5"
-                stroke="currentColor"
-                strokeWidth="1.35"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </button>
+          <span className={`cf-status-pill ${flowStatusClass(flow)}`}>
+            {flow.status ?? "…"}
+          </span>
+
+          <div className="cf-inspector__title-actions">
+            <button
+              type="button"
+              className={`cf-protocol-card ${overrideStandard ? "is-overridden" : ""}`}
+              title={`Protocol: ${labels[effectiveStandard]}${overrideStandard ? " (manual override)" : " (auto)"} — Click to switch`}
+              onClick={() => setProtocolModalOpen(true)}
+            >
+              <span className="cf-caret" aria-hidden="true">▾</span>
+              <ProviderIcon standard={effectiveStandard} size={13} />
+              <span>{labels[effectiveStandard]}</span>
+            </button>
+
+            <div className="cf-popover-anchor" ref={actionsMenuRef}>
+              <button
+                type="button"
+                className={`cf-icon-btn cf-icon-btn--xs ${actionsMenuOpen ? "is-active" : ""}`}
+                title="More actions"
+                aria-label="More actions"
+                aria-haspopup="menu"
+                aria-expanded={actionsMenuOpen}
+                onClick={() => setActionsMenuOpen((o) => !o)}
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <circle cx="8" cy="3.5" r="1.25" />
+                  <circle cx="8" cy="8" r="1.25" />
+                  <circle cx="8" cy="12.5" r="1.25" />
+                </svg>
+              </button>
+
+              {actionsMenuOpen && (
+                <div className="cf-popover cf-popover--right cf-popover--sm" role="menu">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="cf-popover__item cf-popover__item--danger"
+                    onClick={() => {
+                      setActionsMenuOpen(false);
+                      if (window.confirm("Delete this captured flow from SQLite?")) {
+                        onDelete(flow.id);
+                      }
+                    }}
+                  >
+                    <span className="cf-popover__label">
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <path
+                          d="M3.5 4.5h9m-7.5 0 .6 8a1 1 0 0 0 1 .92h2.8a1 1 0 0 0 1-.92l.6-8M6.25 4.5V3.25a.75.75 0 0 1 .75-.75h2a.75.75 0 0 1 .75.75V4.5"
+                          stroke="currentColor"
+                          strokeWidth="1.35"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                      <span>Delete flow</span>
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
         </div>
 
         <div className="cf-inspector__summary">
@@ -285,12 +433,11 @@ export function FlowInspector({
             {formatDateTime(flow.started)}
           </span>
 
-          {visibleSummaryParts([
-            ...(summary.model ? [summaryPart("model", summary.model)] : []),
-            ...summary.reqParts,
-            ...summary.resParts,
-            ...(flow.key_mask ? [summaryPart("api_key", flow.key_mask)] : []),
-          ], summaryVisibility).map(part => <SummaryChip key={part.id} part={part} />)}
+          <span className="cf-inspector__sep" aria-hidden="true" />
+
+          {visibleSummaryParts(orderedSummaryParts, summaryVisibility).map(part => (
+            <SummaryChip key={part.id} part={part} />
+          ))}
         </div>
       </div>
 

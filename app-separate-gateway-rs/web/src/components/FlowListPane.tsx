@@ -5,6 +5,7 @@ import type {
   Facets,
   Flow,
   GroupMode,
+  NonTargetApiMode,
   Route,
   Standard,
   StandardFilter,
@@ -175,6 +176,22 @@ function SortTimeIcon({ order }: { order: "desc" | "asc" }) {
   );
 }
 
+function DisplayOptionsIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M2.5 4h11M2.5 8h11M2.5 12h11"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinecap="round"
+      />
+      <circle cx="5.5" cy="4" r="1.4" fill="var(--cf-surface)" stroke="currentColor" strokeWidth="1.2" />
+      <circle cx="10.5" cy="8" r="1.4" fill="var(--cf-surface)" stroke="currentColor" strokeWidth="1.2" />
+      <circle cx="7" cy="12" r="1.4" fill="var(--cf-surface)" stroke="currentColor" strokeWidth="1.2" />
+    </svg>
+  );
+}
+
 function DragHandleIcon() {
   return (
     <svg width="10" height="12" viewBox="0 0 10 12" fill="currentColor" aria-hidden="true">
@@ -212,6 +229,8 @@ export function FlowListPane({
   onClearFilters,
   groupMode,
   onGroupModeChange,
+  nonTargetApiMode = "none",
+  onNonTargetApiModeChange,
   gapMinutes,
   displayLayout,
   onDisplayLayoutChange,
@@ -249,6 +268,8 @@ export function FlowListPane({
   onClearFilters: () => void;
   groupMode: GroupMode;
   onGroupModeChange: (v: GroupMode) => void;
+  nonTargetApiMode?: NonTargetApiMode;
+  onNonTargetApiModeChange?: (v: NonTargetApiMode) => void;
   gapMinutes: number;
   displayLayout: DisplayLayout;
   onDisplayLayoutChange: (next: DisplayLayout) => void;
@@ -365,7 +386,6 @@ export function FlowListPane({
   const countOf = (id: Standard) => facets.standards.find(([k]) => k === id)?.[1] ?? 0;
   const openaiTotal = countOf("openai") + countOf("openai-response");
   const totalStandards = facets.standards.reduce((sum, [, c]) => sum + c, 0);
-  const enabledCount = Object.values(displayLayout.enabled).filter(Boolean).length;
 
   const renderFieldNode = (
     field: DisplayFieldId,
@@ -474,7 +494,9 @@ export function FlowListPane({
                   <button
                     key={flow.id}
                     type="button"
-                    className={`cf-flow-rail-item ${flow.id === selectedId ? "is-selected" : ""} ${flowStatusClass(flow)}`}
+                    className={`cf-flow-rail-item ${flow.id === selectedId ? "is-selected" : ""} ${flowStatusClass(flow)} ${
+                      nonTargetApiMode === "dim" && flow.standard === "other" ? "is-non-target-dimmed" : ""
+                    }`}
                     title={`${mapping.summary}\n${flow.host} · ${flow.model || ""} · ${flow.status ?? "…"} · ${formatDuration(flow)}`}
                     onClick={() => onSelect(flow.id)}
                   >
@@ -515,12 +537,13 @@ export function FlowListPane({
           <div className="cf-popover-anchor" ref={displayRef}>
             <button
               type="button"
-              className="cf-btn cf-btn--ghost cf-btn--xs"
+              className={`cf-icon-btn cf-icon-btn--xs cf-display-trigger ${displayOpen ? "is-active" : ""}`}
+              title="Display options"
+              aria-label="Display options"
               aria-expanded={displayOpen}
               onClick={() => setDisplayOpen((o) => !o)}
             >
-              <span>Display</span>
-              <span className="cf-count">{enabledCount}</span>
+              <DisplayOptionsIcon />
               <span className="cf-caret" aria-hidden="true">▾</span>
             </button>
 
@@ -652,6 +675,40 @@ export function FlowListPane({
                     <div className="cf-popover__hint">Window gap: {gapMinutes}m</div>
                   )}
                 </div>
+
+                {onNonTargetApiModeChange && (
+                  <>
+                    <div className="cf-popover__divider" />
+
+                    <div className="cf-popover__section">
+                      <div className="cf-popover__heading">Non-LLM requests</div>
+                      <div
+                        className="cf-segmented cf-segmented--full"
+                        role="tablist"
+                        aria-label="Non-LLM requests display"
+                      >
+                        {(
+                          [
+                            ["none", "None"],
+                            ["dim", "Dim"],
+                            ["hide", "Hide"],
+                          ] as const
+                        ).map(([val, label]) => (
+                          <button
+                            key={val}
+                            type="button"
+                            role="tab"
+                            aria-selected={nonTargetApiMode === val}
+                            className={`cf-segmented__btn ${nonTargetApiMode === val ? "is-active" : ""}`}
+                            onClick={() => onNonTargetApiModeChange(val)}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -808,16 +865,24 @@ export function FlowListPane({
               : group.sessions;
 
           return (
-            <React.Fragment key={group.id}>
+            <div
+              key={group.id}
+              className={timeGroup ? "cf-flow-group" : "cf-flow-group-flat"}
+            >
               {timeGroup && (
                 <div className="cf-group-row" onClick={() => toggleGroup(timeKey)}>
                   <span className={`cf-chevron ${timeCollapsed ? "is-collapsed" : ""}`}>▾</span>
                   <span className="cf-group-row__title">{relativeTime(group.started)}</span>
-                  <span className="cf-count">{group.items.length}</span>
+                  <span
+                    className="cf-group-count cf-tabular"
+                    title={`count: ${group.items.length}`}
+                  >
+                    {group.items.length}
+                  </span>
                   {group.items.length > 1 && (
                     <button
                       type="button"
-                      className={`cf-icon-btn cf-icon-btn--xs ${timeAsc ? "is-active" : ""}`}
+                      className={`cf-icon-btn cf-icon-btn--xs cf-group-sort-btn ${timeAsc ? "is-active" : ""}`}
                       title={
                         timeAsc
                           ? "Order: Oldest first (click for Newest first)"
@@ -845,18 +910,32 @@ export function FlowListPane({
                     : session.items;
 
                   return (
-                    <React.Fragment key={session.id}>
+                    <div
+                      key={session.id}
+                      className={
+                        groupMode === "session"
+                          ? session.label
+                            ? "cf-flow-session-group is-labeled"
+                            : "cf-flow-session-group is-ungrouped"
+                          : "cf-flow-session-flat"
+                      }
+                    >
                       {session.label && (
                         <div className="cf-session-row" onClick={() => toggleGroup(sessionKey)}>
                           <span className={`cf-chevron ${sessionCollapsed ? "is-collapsed" : ""}`}>
                             ▾
                           </span>
                           <span className="cf-session-row__title">{session.label}</span>
-                          <span className="cf-count">{session.items.length}</span>
+                          <span
+                            className="cf-group-count cf-tabular"
+                            title={`count: ${session.items.length}`}
+                          >
+                            {session.items.length}
+                          </span>
                           {session.items.length > 1 && (
                             <button
                               type="button"
-                              className={`cf-icon-btn cf-icon-btn--xs ${
+                              className={`cf-icon-btn cf-icon-btn--xs cf-group-sort-btn ${
                                 sessionAsc ? "is-active" : ""
                               }`}
                               title={
@@ -892,6 +971,10 @@ export function FlowListPane({
                               type="button"
                               className={`cf-flow-row ${line2Nodes.length > 0 ? "has-line2" : ""} ${
                                 flow.id === selectedId ? "is-selected" : ""
+                              } ${
+                                nonTargetApiMode === "dim" && flow.standard === "other"
+                                  ? "is-non-target-dimmed"
+                                  : ""
                               }`}
                               onClick={() => onSelect(flow.id)}
                             >
@@ -925,10 +1008,10 @@ export function FlowListPane({
                             </button>
                           );
                         })}
-                    </React.Fragment>
+                    </div>
                   );
                 })}
-            </React.Fragment>
+            </div>
           );
         })}
 

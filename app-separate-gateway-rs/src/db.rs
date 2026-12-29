@@ -142,6 +142,7 @@ pub struct Filter {
     pub key: Option<String>,
     pub model: Option<String>,
     pub standard: Option<String>,
+    pub exclude_other: Option<bool>,
     pub from: Option<i64>,
     pub to: Option<i64>,
     pub limit: Option<usize>,
@@ -543,6 +544,9 @@ impl Db {
                     cond.push("standard=?".into());
                     args.push(v.into());
                 }
+            }
+            if f.exclude_other.unwrap_or(false) {
+                cond.push("standard!='other'".into());
             }
             if let Some(v) = f.from {
                 cond.push("started>=?".into());

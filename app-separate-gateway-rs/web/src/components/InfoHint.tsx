@@ -2,8 +2,18 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import "./InfoHint.css";
 
-/** A small default-value hint: mouse hover, keyboard focus, or tap. */
-export function InfoHint({ label, text }: { label: string; text: string }) {
+/** A small setting description + default-value hint: mouse hover, keyboard focus, or tap. */
+export function InfoHint({
+  label,
+  text,
+  description,
+  defaultValue,
+}: {
+  label: string;
+  text?: string;
+  description?: string;
+  defaultValue?: string;
+}) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const tooltip = useRef<HTMLSpanElement>(null);
@@ -57,7 +67,7 @@ export function InfoHint({ label, text }: { label: string; text: string }) {
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
     };
-  }, [visible, text]);
+  }, [visible, text, description, defaultValue]);
 
   useEffect(() => {
     if (!visible) return;
@@ -112,7 +122,15 @@ export function InfoHint({ label, text }: { label: string; text: string }) {
           onPointerEnter={(event) => { if (event.pointerType !== "touch") enter(); }}
           onPointerLeave={(event) => { if (event.pointerType !== "touch") leave(); }}
         >
-          {text}
+          {description && <span className="cf-info-tooltip__desc">{description}</span>}
+          {defaultValue !== undefined ? (
+            <span className="cf-info-tooltip__default">
+              <span className="cf-info-tooltip__default-label">Default:</span>
+              <code className="cf-info-tooltip__default-val">{defaultValue}</code>
+            </span>
+          ) : (
+            text
+          )}
         </span>,
         document.body,
       )}

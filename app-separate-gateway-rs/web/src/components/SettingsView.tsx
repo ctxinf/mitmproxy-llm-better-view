@@ -170,12 +170,30 @@ function CopyRouteUrl({ url, kind }: { url: string; kind: "upstream" | "base" })
   );
 }
 
-function SettingFieldLabel({ id, label, hint }: { id: string; label: string; hint: string }) {
+function SettingFieldLabel({
+  id,
+  label,
+  description,
+  defaultValue,
+}: {
+  id: string;
+  label: string;
+  description: string;
+  defaultValue: string;
+}) {
   return (
-    <span className="cf-setting-info-label">
+    <span className="cf-kv-flat__label cf-setting-info-label">
       <label htmlFor={id}>{label}</label>
-      <InfoHint label={label} text={hint} />
+      <InfoHint label={label} description={description} defaultValue={defaultValue} />
     </span>
+  );
+}
+
+function GitHubIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.1 11.1 0 0 1 5.79 0c2.21-1.49 3.18-1.18 3.18-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.69 5.39-5.26 5.68.41.36.78 1.07.78 2.15 0 1.55-.01 2.8-.01 3.18 0 .31.21.67.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z" />
+    </svg>
   );
 }
 
@@ -751,107 +769,148 @@ export function SettingsView({
             </div>
 
             <form className="cf-settings-form" onSubmit={handleSettingsSubmit}>
-              <div className="cf-settings-grid">
-                <div className="cf-field">
-                  <SettingFieldLabel id="capture-limit" label="Capture limit per direction (MiB)" hint="Default: 8 MiB per direction." />
-                  <input
+              <div className="cf-kv-flat cf-kv-flat--form">
+                <div className="cf-kv-flat__row">
+                  <SettingFieldLabel
                     id="capture-limit"
-                    className="cf-input"
-                    type="number"
-                    min="0"
-                    max="64"
-                    step="1"
-                    value={settings.capture_bytes / 1048576}
-                    onChange={(e) =>
-                      setSettings({
-                        ...settings,
-                        capture_bytes: Number(e.target.value) * 1048576,
-                      })
-                    }
+                    label="Capture limit per direction (MiB)"
+                    description="Maximum payload size stored in SQLite for each request body and each response body. Larger bodies are truncated; set to 0 to record metadata only."
+                    defaultValue="8 MiB per direction"
                   />
-                </div>
-
-                <div className="cf-field">
-                  <SettingFieldLabel id="max-request-size" label="Max request body size (MiB)" hint="Default: 32 MiB." />
-                  <input
-                    id="max-request-size"
-                    className="cf-input"
-                    type="number"
-                    min="1"
-                    max="128"
-                    step="1"
-                    value={settings.max_request_bytes / 1048576}
-                    onChange={(e) =>
-                      setSettings({
-                        ...settings,
-                        max_request_bytes: Number(e.target.value) * 1048576,
-                      })
-                    }
-                  />
-                </div>
-
-                <div className="cf-field">
-                  <SettingFieldLabel id="time-group-gap" label="Time group gap (minutes)" hint="Default: 30 minutes." />
-                  <input
-                    id="time-group-gap"
-                    className="cf-input"
-                    type="number"
-                    min="1"
-                    max="10080"
-                    value={settings.gap_minutes}
-                    onChange={(e) =>
-                      setSettings({ ...settings, gap_minutes: Number(e.target.value) })
-                    }
-                  />
-                </div>
-
-                <div className="cf-field">
-                  <SettingFieldLabel id="polling-interval" label="Live polling interval (seconds)" hint="Default: 5 seconds." />
-                  <select
-                    id="polling-interval"
-                    className="cf-select cf-select--full"
-                    value={pollSeconds}
-                    onChange={(e) => onPollSecondsChange(Number(e.target.value))}
-                  >
-                    <option value={1}>1s</option>
-                    <option value={2}>2s</option>
-                    <option value={3}>3s</option>
-                    <option value={5}>5s (default)</option>
-                    <option value={10}>10s</option>
-                    <option value={30}>30s</option>
-                  </select>
-                </div>
-
-                <div className="cf-field cf-switch-field cf-field--span2">
-                  <span className="cf-setting-info-label">
-                    Require admin password
-                    <InfoHint label="Require admin password" text="Default: Enabled. First launch with --no-auth explicitly opts out." />
-                  </span>
-                  <div className={`cf-switch-card ${settings.auth_enabled ? "is-on" : ""}`}>
-                    <Switch
-                      checked={settings.auth_enabled}
-                      label={
-                        settings.auth_enabled
-                          ? "Enabled (password required)"
-                          : "Disabled (open access)"
+                  <span className="cf-kv-flat__value">
+                    <input
+                      id="capture-limit"
+                      className="cf-input cf-settings-input"
+                      type="number"
+                      min="0"
+                      max="64"
+                      step="1"
+                      value={settings.capture_bytes / 1048576}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          capture_bytes: Number(e.target.value) * 1048576,
+                        })
                       }
-                      ariaLabel="Require admin password"
-                      onChange={(auth_enabled) => setSettings({ ...settings, auth_enabled })}
                     />
-                  </div>
+                  </span>
                 </div>
 
-                <div className="cf-field cf-field--span2">
-                  <SettingFieldLabel id="new-admin-password" label="New admin password (leave blank to retain current)" hint="Default: blank. No preset password; blank keeps the current password." />
-                  <input
-                    id="new-admin-password"
-                    className="cf-input"
-                    type="password"
-                    autoComplete="new-password"
-                    placeholder="••••••••"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                <div className="cf-kv-flat__row">
+                  <SettingFieldLabel
+                    id="max-request-size"
+                    label="Max request body size (MiB)"
+                    description="Maximum incoming HTTP request payload size accepted by the reverse proxy. Requests larger than this limit are rejected."
+                    defaultValue="32 MiB"
                   />
+                  <span className="cf-kv-flat__value">
+                    <input
+                      id="max-request-size"
+                      className="cf-input cf-settings-input"
+                      type="number"
+                      min="1"
+                      max="128"
+                      step="1"
+                      value={settings.max_request_bytes / 1048576}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          max_request_bytes: Number(e.target.value) * 1048576,
+                        })
+                      }
+                    />
+                  </span>
+                </div>
+
+                <div className="cf-kv-flat__row">
+                  <SettingFieldLabel
+                    id="time-group-gap"
+                    label="Time group gap (minutes)"
+                    description="Idle gap threshold used when grouping flows by Time in the list panel. Requests separated by more than this gap start a new group."
+                    defaultValue="30 minutes"
+                  />
+                  <span className="cf-kv-flat__value">
+                    <input
+                      id="time-group-gap"
+                      className="cf-input cf-settings-input"
+                      type="number"
+                      min="1"
+                      max="10080"
+                      value={settings.gap_minutes}
+                      onChange={(e) =>
+                        setSettings({ ...settings, gap_minutes: Number(e.target.value) })
+                      }
+                    />
+                  </span>
+                </div>
+
+                <div className="cf-kv-flat__row">
+                  <SettingFieldLabel
+                    id="polling-interval"
+                    label="Live polling interval (seconds)"
+                    description="How often the web UI polls the gateway for new flows and pending request updates while Live mode is enabled."
+                    defaultValue="5 seconds"
+                  />
+                  <span className="cf-kv-flat__value">
+                    <select
+                      id="polling-interval"
+                      className="cf-select cf-settings-input"
+                      value={pollSeconds}
+                      onChange={(e) => onPollSecondsChange(Number(e.target.value))}
+                    >
+                      <option value={1}>1s</option>
+                      <option value={2}>2s</option>
+                      <option value={3}>3s</option>
+                      <option value={5}>5s (default)</option>
+                      <option value={10}>10s</option>
+                      <option value={30}>30s</option>
+                    </select>
+                  </span>
+                </div>
+
+                <div className="cf-kv-flat__row">
+                  <span className="cf-kv-flat__label cf-setting-info-label">
+                    Require admin password
+                    <InfoHint
+                      label="Require admin password"
+                      description="Require signing in with the admin password before viewing captured traffic or editing gateway settings. First launch with --no-auth explicitly opts out."
+                      defaultValue="Enabled"
+                    />
+                  </span>
+                  <span className="cf-kv-flat__value">
+                    <div className={`cf-switch-card cf-settings-input ${settings.auth_enabled ? "is-on" : ""}`}>
+                      <Switch
+                        checked={settings.auth_enabled}
+                        label={
+                          settings.auth_enabled
+                            ? "Enabled (password required)"
+                            : "Disabled (open access)"
+                        }
+                        ariaLabel="Require admin password"
+                        onChange={(auth_enabled) => setSettings({ ...settings, auth_enabled })}
+                      />
+                    </div>
+                  </span>
+                </div>
+
+                <div className="cf-kv-flat__row">
+                  <SettingFieldLabel
+                    id="new-admin-password"
+                    label="New admin password"
+                    description="Set a new password for the admin UI. Leave blank to keep the current password unchanged."
+                    defaultValue="blank"
+                  />
+                  <span className="cf-kv-flat__value">
+                    <input
+                      id="new-admin-password"
+                      className="cf-input cf-settings-input"
+                      type="password"
+                      autoComplete="new-password"
+                      placeholder="Leave blank to retain current"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                    />
+                  </span>
                 </div>
               </div>
 
@@ -885,27 +944,36 @@ export function SettingsView({
             <SummarySettings visibility={summaryVisibility} onChange={onSummaryVisibilityChange} />
             <div className="cf-kv-flat__row">
               <span className="cf-kv-flat__label cf-setting-info-label">
-                Site icon and title
-                <InfoHint label="Site icon and title" text="Default: Enabled." />
+                Top bar logo &amp; title
+                <InfoHint
+                  label="Top bar logo & title"
+                  description="Show the LLM Better View logo and title in the top-left toolbar. When disabled, a compact Home icon is shown instead."
+                  defaultValue="Enabled"
+                />
               </span>
               <span className="cf-kv-flat__value">
                 <Switch
                   checked={showBrand}
                   label={showBrand ? "Enabled" : "Disabled"}
-                  ariaLabel="Show site icon and title"
+                  ariaLabel="Show top bar logo and title"
                   onChange={onShowBrandChange}
                 />
               </span>
             </div>
             <div className="cf-kv-flat__row">
               <span className="cf-kv-flat__label cf-setting-info-label">
-                Floating message navigator
-                <InfoHint label="Floating message navigator" text="Default: Enabled." />
+                Floating message jump bar
+                <InfoHint
+                  label="Floating message jump bar"
+                  description="Show a floating quick-jump navigation rail on the right side of the inspector to jump directly to System, Messages, and Tools."
+                  defaultValue="Enabled"
+                />
               </span>
               <span className="cf-kv-flat__value">
                 <Switch
                   checked={showFloatNav}
                   label={showFloatNav ? "Enabled" : "Disabled"}
+                  ariaLabel="Floating message jump bar"
                   onChange={onShowFloatNavChange}
                 />
               </span>
@@ -1019,11 +1087,21 @@ export function SettingsView({
         )}
         <footer className="cf-settings-repository">
           <a
+            className="cf-card cf-repo-card"
             href="https://github.com/ctxinf/mitmproxy-llm-better-view"
             target="_blank"
             rel="noopener noreferrer"
           >
-            GitHub · ctxinf/mitmproxy-llm-better-view
+            <span className="cf-repo-card__icon">
+              <GitHubIcon />
+            </span>
+            <span className="cf-repo-card__content">
+              <span className="cf-repo-card__title">ctxinf/mitmproxy-llm-better-view</span>
+              <span className="cf-repo-card__desc">
+                Open-source repository, documentation, releases, and issue tracker on GitHub
+              </span>
+            </span>
+            <span className="cf-repo-card__arrow" aria-hidden="true">↗</span>
           </a>
         </footer>
       </div>

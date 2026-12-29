@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useTheme, type ThemeMode } from "../theme";
-import { servicePath } from "../basePath";
+import { serviceOrigin, servicePath } from "../basePath";
+import { copyText } from "../hooks";
+import type { Route } from "../types";
 
 function ThemeIcon({ mode }: { mode: ThemeMode }) {
   if (mode === "light") {
@@ -45,7 +47,8 @@ export function TopToolbar({
   refreshing,
   live,
   pollSeconds,
-  routeCount,
+  routes,
+  proxyPrefix,
   onLiveChange,
   onRefresh,
 }: {
@@ -57,13 +60,56 @@ export function TopToolbar({
   refreshing: boolean;
   live: boolean;
   pollSeconds: number;
-  routeCount: number;
+  routes: Route[];
+  proxyPrefix: string;
   onLiveChange: (v: boolean) => void;
   onRefresh: () => void;
 }) {
   const { mode, setMode } = useTheme();
   const [themeOpen, setThemeOpen] = useState(false);
   const themeRef = useRef<HTMLDivElement>(null);
+
+  const [routesHovered, setRoutesHovered] = useState(false);
+  const [routesPinned, setRoutesPinned] = useState(false);
+  const routesRef = useRef<HTMLDivElement>(null);
+  const routesCloseTimer = useRef<number | undefined>(undefined);
+  const routesOpen = routesHovered || routesPinned;
+
+  const enterRoutes = () => {
+    window.clearTimeout(routesCloseTimer.current);
+    setRoutesHovered(true);
+  };
+
+  const leaveRoutes = () => {
+    window.clearTimeout(routesCloseTimer.current);
+    routesCloseTimer.current = window.setTimeout(() => setRoutesHovered(false), 140);
+  };
+
+  useEffect(() => () => window.clearTimeout(routesCloseTimer.current), []);
+
+  useEffect(() => {
+    if (!routesOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (routesRef.current && !routesRef.current.contains(e.target as Node)) {
+        setRoutesPinned(false);
+        setRoutesHovered(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setRoutesPinned(false);
+        setRoutesHovered(false);
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [routesOpen]);
+
+  const origin = serviceOrigin();
 
   useEffect(() => {
     if (!themeOpen) return;
@@ -160,19 +206,130 @@ export function TopToolbar({
               <span>{live ? "Live" : "Paused"}</span>
             </button>
 
-            <a
-              href={servicePath("/settings#settings-routes")}
-              className="cf-routes-pill cf-tabular"
-              title="Configure reverse proxy routes"
-              style={{ textDecoration: "none" }}
-              onClick={(e) => {
-                if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-                e.preventDefault();
-                onOpenRoutes();
-              }}
+            <div
+              className="cf-popover-anchor"
+              ref={routesRef}
+              onMouseEnter={enterRoutes}
+              onMouseLeave={leaveRoutes}
             >
-              {routeCount} Routes
-            </a>
+              <button
+                type="button"
+                className={`cf-routes-pill cf-tabular ${routesPinned ? "is-pinned" : ""}`}
+                title={routesPinned ? "Click to unpin routes menu" : "Hover to preview routes, click to pin"}
+                aria-expanded={routesOpen}
+                aria-haspopup="dialog"
+                onClick={() => {
+                  window.clearTimeout(routesCloseTimer.current);
+                  setRoutesPinned((p) => {
+                    const next = !p;
+                    if (!next) setRoutesHovered(false);
+                    return next;
+                  });
+                }}
+              >
+                <span>{routes.length} Routes</span>
+                <span className="cf-caret" aria-hidden="true">▾</span>
+              </button>
+
+              {routesOpen && (
+                <div
+                  className="cf-popover cf-popover--right cf-popover--routes"
+                  role="dialog"
+                  aria-label="Reverse proxy routes"
+                >
+                  <div className="cf-popover__top cf-popover__top--end">
+                    <a
+                      href={servicePath("/settings#settings-routes")}
+                      className="cf-icon-btn cf-icon-btn--xs"
+                      title="Manage routes in Settings"
+                      aria-label="Manage routes in Settings"
+                      style={{ textDecoration: "none" }}
+                      onClick={(e) => {
+                        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                        e.preventDefault();
+                        setRoutesPinned(false);
+                        setRoutesHovered(false);
+                        onOpenRoutes();
+                      }}
+                    >
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <path
+                          d="M6.5 3.5H3.75A1.25 1.25 0 0 0 2.5 4.75v7.5A1.25 1.25 0 0 0 3.75 13.5h7.5a1.25 1.25 0 0 0 1.25-1.25V9.5M9.5 2.5h4v4M13.5 2.5 7.5 8.5"
+                          stroke="currentColor"
+                          strokeWidth="1.35"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    </a>
+                  </div>
+
+                  {routes.length === 0 ? (
+                    <div className="cf-routes-popover__empty">No routes configured yet.</div>
+                  ) : (
+                    <div className="cf-routes-popover__list">
+                      {routes.map((route, idx) => {
+                        const baseUrl = `${origin}${proxyPrefix}/${route.name}`;
+                        return (
+                          <div
+                            key={route.name}
+                            className={`cf-routes-popover__item ${route.enabled ? "" : "is-disabled"}`}
+                          >
+                            <div className="cf-routes-popover__item-head">
+                              <span className="cf-routes-popover__index cf-tabular">{idx + 1}.</span>
+                              <span
+                                className={`cf-routes-dot ${route.enabled ? "is-enabled" : "is-disabled"}`}
+                                aria-hidden="true"
+                              />
+                              <span className="cf-routes-popover__name">{route.name}</span>
+                              {!route.enabled && (
+                                <span className="cf-routes-popover__status">Disabled</span>
+                              )}
+                            </div>
+                            <div className="cf-routes-popover__endpoints">
+                              <button
+                                type="button"
+                                className="cf-routes-endpoint-card"
+                                title="Click to copy local endpoint"
+                                onClick={() => copyText(baseUrl, "Base URL copied")}
+                              >
+                                <code>{baseUrl}</code>
+                              </button>
+                              <div className="cf-routes-popover__target-row">
+                                <svg
+                                  className="cf-routes-popover__l-arrow"
+                                  width="14"
+                                  height="14"
+                                  viewBox="0 0 14 14"
+                                  fill="none"
+                                  aria-hidden="true"
+                                >
+                                  <path
+                                    d="M3 1.5v7h8.5m0 0-2.5-2.5m2.5 2.5L9 11"
+                                    stroke="currentColor"
+                                    strokeWidth="1.3"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                  />
+                                </svg>
+                                <button
+                                  type="button"
+                                  className="cf-routes-endpoint-card"
+                                  title="Click to copy target endpoint"
+                                  onClick={() => copyText(route.upstream, "Upstream URL copied")}
+                                >
+                                  <code>{route.upstream}</code>
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </>
         )}
 

@@ -23,8 +23,12 @@ export function HostIconSettings({ routes, icons, onChange }: {
     <>
       <div className="cf-kv-flat__row">
         <span className="cf-kv-flat__label cf-setting-info-label">
-          Host icons
-          <InfoHint label="Host icons" text="Default: No host overrides. Use the detected API protocol icon." />
+          Upstream host icons
+          <InfoHint
+            label="Upstream host icons"
+            description="Override the auto-detected API protocol icon with a built-in brand icon or custom image for specific upstream hosts in the flow list and inspector."
+            defaultValue="No host overrides (protocol icon)"
+          />
         </span>
         <span className="cf-kv-flat__value">
           <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" onClick={() => setOpen(true)}>

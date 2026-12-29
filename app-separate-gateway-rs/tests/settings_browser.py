@@ -95,7 +95,7 @@ with sync_playwright() as p:
         expect(new_btn).to_be_visible()
         expect(capture).to_have_value(str(int(orig_mib)) if orig_mib.is_integer() else str(orig_mib))
 
-        brand = page.get_by_role("switch", name="Show site icon and title")
+        brand = page.get_by_role("switch", name="Show top bar logo and title")
         expect(brand).to_have_attribute("aria-checked", "true")
         expect(page.locator(".cf-brand-logo")).to_be_visible()
         brand.click()

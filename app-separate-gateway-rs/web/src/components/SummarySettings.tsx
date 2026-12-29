@@ -1,12 +1,43 @@
 import { useEffect, useRef, useState } from "react";
-import { DEFAULT_SUMMARY_VISIBILITY, SUMMARY_FIELD_DEFS, summaryPart, type SummaryVisibility } from "../summarySettings";
+import {
+  DEFAULT_SUMMARY_VISIBILITY,
+  SUMMARY_FIELD_DEFS,
+  summaryPart,
+  type SummaryFieldId,
+  type SummaryVisibility,
+} from "../summarySettings";
 import { InfoHint } from "./InfoHint";
+import { ProviderIcon } from "./ProviderIcon";
 import { SummaryChip } from "./SummaryChip";
 
 type Props = {
   visibility: SummaryVisibility;
   onChange: (next: SummaryVisibility) => void;
 };
+
+// Positional order matching FlowInspector's summary bar:
+// model -> effort -> stream -> tokens -> request counts -> response counts/status -> sse -> api_key (right-aligned)
+const INSPECTOR_FIELD_ORDER: SummaryFieldId[] = [
+  "model",
+  "effort",
+  "stream",
+  "tokens",
+  "messages",
+  "inputs",
+  "contents",
+  "tools",
+  "choices",
+  "outputs",
+  "blocks",
+  "candidates",
+  "finish",
+  "status",
+  "stop_reason",
+  "sse_events",
+  "api_key",
+];
+
+const FIELD_MAP = new Map(SUMMARY_FIELD_DEFS.map((field) => [field.id, field]));
 
 export function SummarySettings({ visibility, onChange }: Props) {
   const [open, setOpen] = useState(false);
@@ -15,7 +46,12 @@ export function SummarySettings({ visibility, onChange }: Props) {
     <>
       <div className="cf-kv-flat__row">
         <span className="cf-kv-flat__label cf-setting-info-label">
-          Summary fields <InfoHint label="Summary fields" text={`Default: All ${SUMMARY_FIELD_DEFS.length} summary fields enabled.`} />
+          Inspector summary chips
+          <InfoHint
+            label="Inspector summary chips"
+            description="Choose which metadata chips (model, effort, stream flag, tokens with cache hit %, message/tool counts, finish status, SSE events, masked API key) appear in the flow inspector header bar."
+            defaultValue={`All except API key (${SUMMARY_FIELD_DEFS.length - 1}/${SUMMARY_FIELD_DEFS.length} enabled)`}
+          />
         </span>
         <span className="cf-kv-flat__value">
           <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" onClick={() => setOpen(true)}>
@@ -35,33 +71,80 @@ function SummaryDialog({ visibility, onChange, onClose }: Props & { onClose: () 
     dialog?.showModal();
     return () => { dialog?.close(); };
   }, []);
+
+  const renderToggleChip = (id: SummaryFieldId) => {
+    const field = FIELD_MAP.get(id)!;
+    const checked = visibility[id];
+    const isKey = id === "api_key";
+    return (
+      <label
+        key={id}
+        className={`cf-summary-chip-toggle ${checked ? "is-on" : "is-off"} ${isKey ? "cf-summary-key" : ""}`}
+        title={checked ? `Click to hide ${field.label}` : `Click to show ${field.label}`}
+      >
+        <input
+          type="checkbox"
+          className="cf-sr-only"
+          aria-label={field.label}
+          checked={checked}
+          onChange={(e) => onChange({ ...visibility, [id]: e.currentTarget.checked })}
+        />
+        <SummaryChip part={summaryPart(field.id, field.example)} />
+      </label>
+    );
+  };
+
   return (
     <dialog
       ref={dialogRef}
-      className="cf-modal cf-modal--wide cf-summary-settings-dialog"
+      className="cf-modal cf-summary-settings-dialog"
       aria-labelledby="summary-settings-title"
       onCancel={e => { e.preventDefault(); onClose(); }}
       onClick={e => { if (e.target === dialogRef.current) onClose(); }}
     >
       <div className="cf-modal__head">
-        <h3 id="summary-settings-title">Summary fields</h3>
+        <h3 id="summary-settings-title">Inspector summary chips</h3>
         <button type="button" className="cf-btn cf-btn--ghost cf-btn--xs" onClick={onClose} aria-label="Close summary fields">✕</button>
       </div>
       <div className="cf-modal__body cf-summary-settings-body">
-        <p className="cf-muted">Choose which chips appear in the inspector.</p>
-        <div className="cf-summary-settings-grid" role="group" aria-label="Summary fields">
-          {SUMMARY_FIELD_DEFS.map(field => (
-            <label key={field.id} className="cf-summary-settings-option">
-              <input
-                type="checkbox"
-                aria-label={field.label}
-                checked={visibility[field.id]}
-                onChange={e => onChange({ ...visibility, [field.id]: e.currentTarget.checked })}
-              />
-              <SummaryChip part={summaryPart(field.id, field.example)} />
-            </label>
-          ))}
+        <p className="cf-muted">Click any chip directly to show or hide it in the inspector header.</p>
+
+        <div className="cf-summary-preview-inspector" role="group" aria-label="Summary fields">
+          <div className="cf-inspector__head cf-summary-preview-head">
+            <div className="cf-inspector__title-row" aria-hidden="true">
+              <span className="cf-inspector__host-icon">
+                <ProviderIcon standard="openai" size={16} />
+              </span>
+              <div className="cf-inspector__endpoint">
+                <span className="cf-method cf-method--lg">POST</span>
+                <span className="cf-inspector__path">https://openrouter.ai/api/v1/chat/completions</span>
+              </div>
+              <span className="cf-tabular cf-inspector__dur">2.42s</span>
+              <span className="cf-status-pill is-good">200</span>
+              <div className="cf-inspector__title-actions">
+                <span className="cf-protocol-card cf-summary-preview-del">
+                  <span className="cf-caret">▾</span>
+                  <ProviderIcon standard="openai" size={13} />
+                  <span>OpenAI Chat</span>
+                </span>
+                <span className="cf-icon-btn cf-icon-btn--xs cf-summary-preview-del">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
+                    <circle cx="8" cy="3.5" r="1.25" />
+                    <circle cx="8" cy="8" r="1.25" />
+                    <circle cx="8" cy="12.5" r="1.25" />
+                  </svg>
+                </span>
+              </div>
+            </div>
+
+            <div className="cf-inspector__summary">
+              <span className="cf-tabular cf-inspector__ts" aria-hidden="true">2026-12-29 20:06:26</span>
+              <span className="cf-inspector__sep" aria-hidden="true" />
+              {INSPECTOR_FIELD_ORDER.map(renderToggleChip)}
+            </div>
+          </div>
         </div>
+
         <div className="cf-summary-settings-footer">
           <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" onClick={() => onChange(DEFAULT_SUMMARY_VISIBILITY)}>Reset</button>
           <button type="button" className="cf-btn cf-btn--primary cf-btn--sm" onClick={onClose}>Done</button>

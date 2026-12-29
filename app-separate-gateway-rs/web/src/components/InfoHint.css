@@ -42,21 +42,53 @@
 .cf-info-tooltip {
   position: fixed;
   z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   width: max-content;
-  max-width: min(260px, calc(100vw - 16px));
-  padding: 6px 9px;
+  max-width: min(300px, calc(100vw - 16px));
+  padding: 8px 10px;
   border: 1px solid var(--cf-border-strong);
   border-radius: var(--cf-radius-md);
   background: var(--cf-surface);
   color: var(--cf-text);
-  box-shadow: 0 4px 12px rgba(0,0,0,.18);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.2);
   font-size: 12px;
   font-weight: 400;
-  line-height: 1.4;
+  line-height: 1.45;
   white-space: normal;
   overflow-wrap: anywhere;
 }
 
 .cf-info-tooltip[hidden] {
   display: none;
+}
+
+.cf-info-tooltip__desc {
+  color: var(--cf-text);
+}
+
+.cf-info-tooltip__default {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-top: 5px;
+  border-top: 1px solid var(--cf-border);
+  font-size: 11.5px;
+}
+
+.cf-info-tooltip__default-label {
+  color: var(--cf-text-muted);
+  font-weight: 500;
+}
+
+.cf-info-tooltip__default-val {
+  color: var(--cf-info-text);
+  font-family: var(--cf-font-mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  background: none;
+  border: none;
+  padding: 0;
 }

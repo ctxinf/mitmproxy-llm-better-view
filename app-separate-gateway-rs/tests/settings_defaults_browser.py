@@ -17,11 +17,11 @@ DEFAULT_HINTS = {
     "Time group gap (minutes)": "30 minutes",
     "Live polling interval (seconds)": "5 seconds",
     "Require admin password": "Enabled",
-    "New admin password (leave blank to retain current)": "blank",
-    "Host icons": "No host overrides",
-    "Summary fields": "fields enabled",
-    "Site icon and title": "Enabled",
-    "Floating message navigator": "Enabled",
+    "New admin password": "blank",
+    "Upstream host icons": "No host overrides",
+    "Inspector summary chips": "fields enabled",
+    "Top bar logo & title": "Enabled",
+    "Floating message jump bar": "Enabled",
 }
 STORAGE = """
 localStorage.setItem('llmv:v2:pollSeconds', '10');
@@ -110,7 +110,7 @@ def run():
         expect(page.get_by_role("spinbutton", name="Time group gap (minutes)")).to_have_value("45")
         expect(page.get_by_role("combobox", name="Live polling interval (seconds)")).to_have_value("10")
         expect(page.get_by_role("switch", name="Require admin password")).to_have_attribute("aria-checked", "false")
-        expect(page.get_by_role("switch", name="Show site icon and title")).to_have_attribute("aria-checked", "false")
+        expect(page.get_by_role("switch", name="Show top bar logo and title")).to_have_attribute("aria-checked", "false")
         expect(page.get_by_role("button", name="Configure (15/16) ›")).to_be_visible()
         expect(page.get_by_role("button", name="Configure (1) ›")).to_be_visible()
         expect(page.locator(".cf-info-hint")).to_have_count(len(DEFAULT_HINTS))
@@ -143,7 +143,7 @@ def run():
         touch = browser.new_context(viewport={"width": 390, "height": 650}, has_touch=True, color_scheme="light")
         mobile, errors = setup_page(touch, "/nested/gateway")
         expect(mobile.get_by_role("button", name=f"Copy client base URL: {ORIGIN}/nested/gateway/custom/demo")).to_be_visible()
-        trigger, tooltip = get_hint(mobile, "New admin password (leave blank to retain current)")
+        trigger, tooltip = get_hint(mobile, "New admin password")
         trigger.tap()
         expect(tooltip).to_be_visible()
         check_position_and_theme(mobile, tooltip)

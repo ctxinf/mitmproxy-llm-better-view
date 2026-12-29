@@ -80,10 +80,10 @@ with tempfile.TemporaryDirectory(prefix="gateway-summary-browser-") as tmp:
 
                 page.goto(origin + "/settings")
                 row = page.locator(".cf-kv-flat__row").filter(
-                    has=page.get_by_role("button", name="Default value for Summary fields"))
+                    has=page.get_by_role("button", name="Default value for Inspector summary chips"))
                 button = row.get_by_role("button", name="Configure (16/16) ›")
                 button.click()
-                dialog = page.get_by_role("dialog", name="Summary fields")
+                dialog = page.get_by_role("dialog", name="Inspector summary chips")
                 expect(dialog).to_be_visible()
                 expect(dialog.get_by_role("checkbox")).to_have_count(16)
                 assert all(box.is_checked() for box in dialog.get_by_role("checkbox").all())
