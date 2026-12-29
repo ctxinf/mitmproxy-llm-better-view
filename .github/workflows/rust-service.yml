@@ -292,39 +292,40 @@ jobs:
           cd release
           sha256sum -- *.tar.gz *.zip install.sh > SHA256SUMS
           sha256sum --check SHA256SUMS
-      - name: Publish CLI release (leave userscript Latest unchanged)
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: publication-tooling
+      - name: Test CLI publication logic offline
+        run: python3 publication-tooling/app-separate-gateway-rs/tests/publish_gateway_cli.py
+      - name: Publish CLI release and verified userscript compatibility asset
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha)" == "$SOURCE_SHA" ]]
-          if gh release view "$RELEASE_TAG" --json assets,tagName,isDraft,isPrerelease > "$RUNNER_TEMP/prior.json"; then
-            jq -e --arg tag "$RELEASE_TAG" '.tagName == $tag and (.isDraft == false) and (.isPrerelease == false)' "$RUNNER_TEMP/prior.json"
-            gh release download "$RELEASE_TAG" --dir "$RUNNER_TEMP/prior"
-            # A Mac job may already have supplemented the same release. Validate
-            # the published core bytes rather than overwriting a previous build.
-            python3 - <<'PYVERIFY'
-          import hashlib, json, os, pathlib, re
-          prior = pathlib.Path(os.environ["RUNNER_TEMP"]) / "prior"
-          meta = json.loads((prior.parent / "prior.json").read_text())
-          core = {"install.sh", "llm-better-view-gateway-linux-x86_64.tar.gz",
-                  "llm-better-view-gateway-linux-aarch64.tar.gz", "llm-better-view-gateway-windows-x86_64.zip"}
-          mac = "llm-better-view-gateway-macos-aarch64.tar.gz"
-          names = {asset["name"] for asset in meta["assets"]}
-          assert core | {"SHA256SUMS"} <= names <= core | {"SHA256SUMS", mac}, names
-          entries = {}
-          for line in (prior / "SHA256SUMS").read_text().splitlines():
-              match = re.fullmatch(r"([a-fA-F0-9]{64})  ([A-Za-z0-9_.-]+)", line)
-              assert match and match[2] not in entries, line
-              entries[match[2]] = match[1].lower()
-          assert core <= entries.keys() <= core | {mac}, entries.keys()
-          for name, digest in entries.items():
-              assert name in names and hashlib.sha256((prior / name).read_bytes()).hexdigest() == digest, name
-          PYVERIFY
-            echo 'Existing release core assets validated; nothing overwritten.'
-            exit 0
-          fi
-          gh release create "$RELEASE_TAG" release/* --verify-tag --latest=false --generate-notes \
-            --title "llm-better-view-gateway $VERSION"
+          python3 publication-tooling/app-separate-gateway-rs/scripts/publish_gateway_cli.py publish \
+            --repo "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" --commit "$SOURCE_SHA" --assets release
+
+  promote-latest:
+    needs: [check, publish-cli]
+    if: needs.publish-cli.result == 'success'
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: gateway-release-latest
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ needs.check.outputs.release_tag }}
+      SOURCE_SHA: ${{ needs.check.outputs.source_sha }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+      - name: Promote newest Gateway release without regressing userscript URL
+        run: |
+          python3 app-separate-gateway-rs/scripts/publish_gateway_cli.py promote \
+            --repo "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" --commit "$SOURCE_SHA"
 
   publish-image:
     if: always() && needs.check.result == 'success' && needs.check.outputs.release_tag != '' && (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.check.outputs.reuse_run_id != ''))

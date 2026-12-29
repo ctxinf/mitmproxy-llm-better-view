@@ -18,7 +18,8 @@ CORE = {
     "install.sh",
 }
 MANIFEST = "SHA256SUMS"
-ALLOWED = CORE | {MAC, MANIFEST}
+COMPAT = "dist-latest.js"
+ALLOWED = CORE | {MAC, MANIFEST, COMPAT}
 MEMBERS = {PREFIX, "README.md", "README_CN.md", "compose.yml", "LICENSE"}
 
 
@@ -66,22 +67,28 @@ def inspect_mac(path):
                 for name in MEMBERS - {PREFIX}}
 
 
+def valid_names(names):
+    names = list(names)
+    actual = set(names)
+    return len(names) == len(actual) and (
+        CORE | {MANIFEST} <= actual <= ALLOWED or actual - {COMPAT} == CORE | {MAC}
+    )
+
+
 def validate_assets(directory, assets):
     """Trust server-recorded digests only after matching them against downloaded bytes."""
     names = [asset["name"] for asset in assets]
     expected = set(names)
-    recover_missing_manifest = expected == CORE | {MAC}
-    require(len(names) == len(expected) and (
-        CORE | {MANIFEST} <= expected <= ALLOWED or recover_missing_manifest
-    ), f"Unexpected or incomplete release assets: {names}")
+    recover_missing_manifest = MANIFEST not in expected
+    require(valid_names(names), f"Unexpected or incomplete release assets: {names}")
     require({p.name for p in directory.iterdir()} == expected, "Downloaded assets do not match release listing")
     trusted = {}
     for asset in assets:
         name = asset["name"]
         api_digest = asset.get("digest")
-        if recover_missing_manifest:
+        if recover_missing_manifest or name == COMPAT:
             require(isinstance(api_digest, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", api_digest),
-                    f"Cannot recover missing SHA256SUMS: trusted GitHub asset digest missing for {name}")
+                    f"Trusted GitHub asset digest missing for {name}")
         if api_digest:
             require(api_digest == "sha256:" + digest(directory / name), f"GitHub asset digest mismatch: {name}")
             trusted[name] = api_digest.removeprefix("sha256:")
@@ -108,12 +115,10 @@ class Release:
         require(metadata["tagName"] == self.tag and not metadata["isDraft"] and not metadata["isPrerelease"],
                 "Core release is not a stable published release")
         names = [asset["name"] for asset in metadata["assets"]]
-        require(len(names) == len(set(names)) and (
-            CORE | {MANIFEST} <= set(names) <= ALLOWED or set(names) == CORE | {MAC}
-        ), f"Unexpected or incomplete release assets: {names}")
+        require(valid_names(names), f"Unexpected or incomplete release assets: {names}")
         # Fetch authoritative asset digests using REST. gh release view's assets
         # GraphQL projection may omit digest even when REST records it.
-        if MANIFEST not in names:
+        if MANIFEST not in names or COMPAT in names:
             release = json.loads(self.gh("api", f"repos/{self.repo}/releases/tags/{self.tag}",
                                          capture_output=True).stdout)
             require(release["tag_name"] == self.tag and not release["draft"] and not release["prerelease"],
@@ -143,15 +148,16 @@ def append_mac(release, archive, working):
         # A previous --clobber and rollback can both fail during an outage.
         # Only reconstruct when every published binary is still present and
         # GitHub's own asset digests independently authenticate its bytes.
-        require(set(trusted) == CORE | {MAC}, "Cannot recover missing SHA256SUMS without every GitHub asset digest")
+        require(set(trusted) - {COMPAT} == CORE | {MAC}, "Cannot recover missing SHA256SUMS without every GitHub asset digest")
+        gateway_digests = {name: sha for name, sha in trusted.items() if name != COMPAT}
         require(inspect_mac(before / MAC) == source_docs, "Published Mac archive documentation differs from tagged build")
-        recovered = "".join(f"{trusted[name]}  {name}\n" for name in sorted(trusted)).encode("ascii")
+        recovered = "".join(f"{trusted[name]}  {name}\n" for name in sorted(gateway_digests)).encode("ascii")
         replacement = working / MANIFEST
         replacement.write_bytes(recovered)
         release.upload(replacement, replace=False)
         final, _ = release.snapshot(working / "final")
         actual, entries = read_manifest(final)
-        require(actual == recovered and entries == trusted, "Recovered SHA256SUMS failed verification")
+        require(actual == recovered and entries == gateway_digests, "Recovered SHA256SUMS failed verification")
         print("Recovered missing SHA256SUMS using verified GitHub asset digests.")
         return
     original, original_entries = read_manifest(before)

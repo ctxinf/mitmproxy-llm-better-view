@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from append_macos_release import (append_mac, CORE, MAC, MANIFEST, MEMBERS, PREFIX,
+from append_macos_release import (append_mac, COMPAT, CORE, MAC, MANIFEST, MEMBERS, PREFIX,
                                   digest, inspect_mac, read_manifest, validate_assets)
 
 
@@ -115,7 +115,7 @@ class AppendMac(unittest.TestCase):
     def test_missing_manifest_without_trusted_digest_fails_without_mutation(self):
         self.missing_manifest_fixture()
         del self.release.api_digests["install.sh"]
-        with self.assertRaisesRegex(RuntimeError, "trusted GitHub asset digest missing"):
+        with self.assertRaisesRegex(RuntimeError, "Trusted GitHub asset digest missing"):
             self.append()
         self.assertEqual(self.release.uploads, [])
         self.assertFalse((self.remote / MANIFEST).exists())
@@ -130,6 +130,24 @@ class AppendMac(unittest.TestCase):
     def test_missing_manifest_and_missing_mac_fails_without_mutation(self):
         (self.remote / MANIFEST).unlink()
         with self.assertRaisesRegex(RuntimeError, "Unexpected or incomplete release assets"):
+            self.append()
+        self.assertEqual(self.release.uploads, [])
+
+    def test_compat_alias_stays_outside_gateway_checksum_manifest(self):
+        (self.remote / COMPAT).write_bytes(b"verified-userscript")
+        self.release.api_digests = {COMPAT: "sha256:" + digest(self.remote / COMPAT)}
+        entries = self.append()
+        self.assertNotIn(COMPAT, entries)
+        self.assertEqual((self.remote / COMPAT).read_bytes(), b"verified-userscript")
+        self.release.uploads.clear()
+        (self.remote / MANIFEST).unlink()
+        self.release.api_digests = {p.name: "sha256:" + digest(p) for p in self.remote.iterdir()}
+        self.assertNotIn(COMPAT, self.append())
+        self.assertEqual(self.release.uploads, [(MANIFEST, False)])
+
+    def test_unverified_compat_alias_prevents_mac_mutation(self):
+        (self.remote / COMPAT).write_bytes(b"unverified-userscript")
+        with self.assertRaisesRegex(RuntimeError, "Trusted GitHub asset digest missing"):
             self.append()
         self.assertEqual(self.release.uploads, [])
 
