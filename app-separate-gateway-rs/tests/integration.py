@@ -224,4 +224,7 @@ def main():
         finally:
             upstream.shutdown();upstream.server_close()
 
-if __name__=="__main__": main()
+if __name__ == "__main__":
+    main()
+    from relay_compat import run as verify_relays
+    verify_relays(server, free_port, request, data)

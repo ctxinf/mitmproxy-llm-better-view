@@ -143,7 +143,10 @@ export class GeminiTransferService implements ITransferService {
    */
   private processSSEEvents(events: any[]): GeminiResponse {
     // Find the final event with usageMetadata
-    const finalEvent = events.find(e => e.usageMetadata) || events[events.length - 1];
+    // Providers may send cumulative counts on every chunk. Use the last report.
+    const finalEvent = events.reduce(
+      (last, event) => event.usageMetadata ? event : last, events[events.length - 1]
+    );
 
     // Find any event with metadata
     const metaEvent = events.find(e => e.modelVersion || e.responseId) || finalEvent;
@@ -234,11 +237,11 @@ export class GeminiTransferService implements ITransferService {
       if (this.isTextPart(part)) {
         // Check if the last part is also a text part and merge
         const lastPart = existingParts[existingParts.length - 1];
-        if (lastPart && this.isTextPart(lastPart)) {
-          (lastPart as TextPart).text += part.text;
-          if (part.thought !== undefined) {
-            (lastPart as TextPart).thought = part.thought;
-          }
+        if (lastPart && this.isTextPart(lastPart)
+            && Boolean(lastPart.thought) === Boolean(part.thought)
+            && !('thoughtSignature' in lastPart) && !('thoughtSignature' in part)) {
+          // Do not fold the visible answer into a preceding thought or discard signatures.
+          lastPart.text += part.text;
         } else {
           existingParts.push({ ...part });
         }
