@@ -47,21 +47,38 @@ struct Args {
     upstream_ca: Option<PathBuf>,
 }
 
-// Keep an existing legacy database in place, including its WAL and SHM files.
-fn prefer_legacy_db(current: PathBuf, legacy: PathBuf) -> PathBuf {
-    // Fall back only when the new path is definitely absent. Do not silently
-    // choose a different database on permission/IO errors or invalid paths.
-    if matches!(current.try_exists(), Ok(false)) && !matches!(legacy.try_exists(), Ok(false)) {
-        legacy
-    } else {
-        current
+const DEFAULT_DB_FILENAME: &str = "llm-better-view-gateway-flows.sqlite";
+
+// Keep existing legacy databases in place, including their WAL and SHM files.
+// Only fall back on a definitely absent path, never on permission/IO errors.
+fn select_default_db(current: PathBuf, legacy: impl IntoIterator<Item = PathBuf>) -> PathBuf {
+    if !matches!(current.try_exists(), Ok(false)) {
+        return current;
     }
+    for path in legacy {
+        if !matches!(path.try_exists(), Ok(false)) {
+            return path;
+        }
+    }
+    // The image sets this to its previous persistent-volume path. No arbitrary
+    // system paths are probed on native installations.
+    if let Some(path) = std::env::var_os("LLMV_LEGACY_DB_PATH").filter(|s| !s.is_empty()) {
+        let path = PathBuf::from(path);
+        if !matches!(path.try_exists(), Ok(false)) {
+            return path;
+        }
+    }
+    current
 }
 
 fn db_in_user_data_dir(dir: PathBuf) -> PathBuf {
-    prefer_legacy_db(
-        dir.join("llm-better-view-gateway").join("flows.sqlite"),
-        dir.join("llm-better-view").join("flows.sqlite"),
+    let app_dir = dir.join("llm-better-view-gateway");
+    select_default_db(
+        app_dir.join(DEFAULT_DB_FILENAME),
+        [
+            app_dir.join("flows.sqlite"),
+            dir.join("llm-better-view").join("flows.sqlite"),
+        ],
     )
 }
 
@@ -92,9 +109,12 @@ fn default_db_path() -> PathBuf {
             return db_in_user_data_dir(PathBuf::from(home).join(".local").join("share"));
         }
     }
-    prefer_legacy_db(
-        PathBuf::from("llm-better-view-gateway.sqlite"),
-        PathBuf::from("llm-view.sqlite"),
+    select_default_db(
+        PathBuf::from(DEFAULT_DB_FILENAME),
+        [
+            PathBuf::from("llm-better-view-gateway.sqlite"),
+            PathBuf::from("llm-view.sqlite"),
+        ],
     )
 }
 fn sanitized_startup_args() -> Vec<String> {

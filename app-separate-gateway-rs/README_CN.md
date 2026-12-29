@@ -6,20 +6,6 @@
 
 独立的 HTTP(S) 反向代理和 LLM 流量查看器，支持 OpenAI Chat/Responses、Claude、Gemini ，支持流式传输、历史记录持久化和会话分组。
 
-## 路由配置
-
-打开 <http://127.0.0.1:9090>，在 **Settings → Reverse Proxy** 中添加上游地址和路由名称，再修改客户端的 API Base URL。
-
-| 路由 | 上游 | 客户端 Base URL |
-| --- | --- | --- |
-| openai | `https://api.openai.com` | `http://127.0.0.1:9090/proxy/openai/v1` |
-| claude | `https://api.anthropic.com` | `http://127.0.0.1:9090/proxy/claude` |
-| gemini | `https://generativelanguage.googleapis.com` | `http://127.0.0.1:9090/proxy/gemini` |
-| openrouter | `https://openrouter.ai/api` | `http://127.0.0.1:9090/proxy/openrouter/v1` |
-| newapi | New API 实例地址 | `http://127.0.0.1:9090/proxy/newapi/v1` |
-
-客户端若自行追加 `/v1`（如 Claude Code），或使用 Gemini 原生接口，去掉末尾的 `/v1`。
-
 ## 安装与启动
 
 **CLI**（Linux x64/ARM64、macOS ARM64）
@@ -55,4 +41,21 @@ docker compose up -d
 
 打开 <http://127.0.0.1:9090> 设置管理员密码，在 **Settings** 修改路由、登录和捕获上限。CLI 可设置 `--db`、`--listen`、`--port`；首次启动可用 `--no-auth` 或环境变量 `LLMV_ADMIN_PASSWORD`。TLS 参数见 `--help`。
 
+默认数据库文件为 `llm-better-view-gateway-flows.sqlite`，保存在用户数据目录（Linux：`~/.local/share/llm-better-view-gateway/`；Docker：`/data/.local/share/llm-better-view-gateway/`）。已有数据库会继续使用。
+
 捕获内容可能含敏感信息，数据库不加密。请只在可信网络使用。
+
+## 路由配置
+
+在 **Settings → Reverse Proxy** 中自定义路由名（如 `my-route`）和上游地址（如 `https://api.example.com/base`）。
+
+客户端 Base URL：`http://127.0.0.1:9090/proxy/my-route`。
+
+路由名决定上游，剩余路径和查询参数追加到上游地址：
+
+```text
+/proxy/my-route/v1/chat/completions?x=1
+→ https://api.example.com/base/v1/chat/completions?x=1
+```
+
+客户端不自动追加 `/v1` 时，才在 Base URL 中加上。

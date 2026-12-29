@@ -28,9 +28,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && mkdir -p /data && chown 10001:10001 /data
 COPY --from=binary /llm-better-view-gateway /usr/local/bin/llm-better-view-gateway
 COPY LICENSE /usr/share/doc/llm-better-view-gateway/LICENSE
+# Use the normal per-user data-directory selection. Preserve an existing old volume.
+ENV HOME=/data \
+    XDG_DATA_HOME=/data/.local/share \
+    LLMV_LEGACY_DB_PATH=/data/flows.sqlite
 USER 10001:10001
 WORKDIR /data
 VOLUME ["/data"]
 EXPOSE 9090
 ENTRYPOINT ["llm-better-view-gateway"]
-CMD ["--listen","0.0.0.0","--port","9090","--db","/data/flows.sqlite"]
+CMD ["--listen","0.0.0.0","--port","9090"]
