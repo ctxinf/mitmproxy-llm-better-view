@@ -1,0 +1,166 @@
+name: Gateway macOS release (optional)
+on:
+  push:
+    tags: ['llm-better-view-gateway-v*']
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing gateway release tag (e.g. llm-better-view-gateway-v0.3.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    outputs:
+      release_tag: ${{ steps.tag.outputs.tag }}
+      source_sha: ${{ steps.tag.outputs.sha }}
+      build_hash: ${{ steps.meta.outputs.hash }}
+      build_time: ${{ steps.meta.outputs.time }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - id: tag
+        name: Resolve and pin release tag
+        env:
+          REQUESTED_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$REQUESTED_TAG" =~ ^llm-better-view-gateway-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$REQUESTED_TAG" --jq .sha)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then [[ "$sha" == "$GITHUB_SHA" ]]; fi
+          {
+            echo "tag=$REQUESTED_TAG"
+            echo "sha=$sha"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.tag.outputs.sha }}
+      - id: meta
+        name: Check tagged gateway version
+        env:
+          RELEASE_TAG: ${{ steps.tag.outputs.tag }}
+          SOURCE_SHA: ${{ steps.tag.outputs.sha }}
+        run: |
+          [[ "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("app-separate-gateway-rs/Cargo.toml", "rb"))["package"]["version"])')
+          [[ "$RELEASE_TAG" == "llm-better-view-gateway-v$version" ]]
+          [[ "$(jq -r .version app-separate-gateway-rs/web/package.json)" == "$version" ]]
+          {
+            echo "version=$version"
+            echo "hash=$(git rev-parse --short=7 HEAD)"
+            echo "time=$(date -u +%s%3N)"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      LLMV_BUILD_HASH: ${{ needs.check.outputs.build_hash }}
+      LLMV_BUILD_TIME: ${{ needs.check.outputs.build_time }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.check.outputs.source_sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: app-separate-gateway-rs/web/package-lock.json
+      - name: Build and test React UI
+        working-directory: app-separate-gateway-rs/web
+        run: |
+          npm ci
+          npm test
+          npm run build
+      - name: Install stable Rust and verify native ARM64
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc -vV | grep -Fx "host: aarch64-apple-darwin"
+      - name: Test and compile embedded CLI
+        working-directory: app-separate-gateway-rs
+        run: |
+          cargo test --locked
+          cargo build --release --locked
+          target/release/llm-better-view-gateway --version | grep -Fx "llm-better-view-gateway $VERSION"
+      - name: Package and install actual archive in a clean prefix
+        run: |
+          mkdir -p out package
+          cp app-separate-gateway-rs/target/release/llm-better-view-gateway app-separate-gateway-rs/README.md app-separate-gateway-rs/README_CN.md app-separate-gateway-rs/compose.yml LICENSE package/
+          archive="$PWD/out/llm-better-view-gateway-macos-aarch64.tar.gz"
+          COPYFILE_DISABLE=1 tar -czf "$archive" -C package llm-better-view-gateway README.md README_CN.md compose.yml LICENSE
+          LLMV_TEST_ARCHIVE="$archive" LLMV_TEST_VERSION="$VERSION" python3 app-separate-gateway-rs/tests/installer.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: llm-better-view-gateway-binary-macos-aarch64
+          path: out/llm-better-view-gateway-macos-aarch64.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  wait-for-core-release:
+    needs: [check, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RELEASE_TAG: ${{ needs.check.outputs.release_tag }}
+      SOURCE_SHA: ${{ needs.check.outputs.source_sha }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Wait for core release without holding publication lock
+        run: |
+          for _ in $(seq 1 90); do
+            [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha)" == "$SOURCE_SHA" ]]
+            if metadata=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,assets 2>/dev/null) &&
+              jq -e --arg tag "$RELEASE_TAG" '
+                .tagName == $tag and (.isDraft == false) and (.isPrerelease == false) and
+                (["llm-better-view-gateway-linux-aarch64.tar.gz", "llm-better-view-gateway-linux-x86_64.tar.gz",
+                  "llm-better-view-gateway-windows-x86_64.zip", "install.sh"] - [.assets[].name] | length == 0) and
+                (([.assets[].name] | index("SHA256SUMS")) != null or
+                  ([.assets[].name] | index("llm-better-view-gateway-macos-aarch64.tar.gz")) != null)
+              ' <<< "$metadata" >/dev/null; then
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::Core CLI release not ready; run this workflow again with $RELEASE_TAG after the core release succeeds."
+          exit 1
+
+  publish-macos:
+    needs: [check, build, wait-for-core-release]
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: gateway-release-${{ needs.check.outputs.release_tag }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ needs.check.outputs.release_tag }}
+      SOURCE_SHA: ${{ needs.check.outputs.source_sha }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # Publication tooling comes from this workflow's immutable source, not
+      # the historical tag (which may predate the optional macOS workflow).
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+      - name: Test append and recovery logic offline
+        run: python3 app-separate-gateway-rs/tests/append_macos_release.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: llm-better-view-gateway-binary-macos-aarch64
+          path: macos-release
+      - name: Append the macOS asset and verify merged checksums
+        run: |
+          python3 app-separate-gateway-rs/scripts/append_macos_release.py \
+            --repo "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" --commit "$SOURCE_SHA" \
+            --archive macos-release/llm-better-view-gateway-macos-aarch64.tar.gz
