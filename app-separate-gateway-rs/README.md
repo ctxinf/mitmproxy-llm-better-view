@@ -28,18 +28,18 @@ services:
     ports:
       - "127.0.0.1:9090:9090"
     volumes:
-      - gateway-data:/data
+      - llm-better-view-gateway-data:/data
     restart: unless-stopped
 
 volumes:
-  gateway-data:
+  llm-better-view-gateway-data:
 ```
 
 ```sh
 docker compose up -d
 ```
 
-Upgrading from the old `gateway` service? Stop and remove it using the old Compose file first; keep the same project and data volume.
+Upgrading? Keep the same Compose project and existing volume name (use `gateway-data` in both places if that was your old name). Stop and remove the old `gateway` service first.
 
 Open <http://127.0.0.1:9090> and set the admin password. Change routes, authentication and capture limits in **Settings**. CLI options: `--db`, `--listen`, `--port`, `--no-auth` (first run), or `LLMV_ADMIN_PASSWORD` for initial setup. See `--help` for TLS options. Use `--base-path /gateway` to mount the UI and API under `/gateway/` (default: `/`); client routes begin with `/gateway/proxy/` when using the default route prefix.
 

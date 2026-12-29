@@ -28,18 +28,18 @@ services:
     ports:
       - "127.0.0.1:9090:9090"
     volumes:
-      - gateway-data:/data
+      - llm-better-view-gateway-data:/data
     restart: unless-stopped
 
 volumes:
-  gateway-data:
+  llm-better-view-gateway-data:
 ```
 
 ```sh
 docker compose up -d
 ```
 
-从旧版 `gateway` 服务升级时，先用旧 Compose 文件停止并移除该服务，保留原项目和数据卷。
+升级时保留原 Compose 项目和数据卷名（若原名为 `gateway-data`，两处均沿用该名称）。先停止并移除旧的 `gateway` 服务。
 
 打开 <http://127.0.0.1:9090> 设置管理员密码，在 **Settings** 修改路由、登录和捕获上限。CLI 可设置 `--db`、`--listen`、`--port`；首次启动可用 `--no-auth` 或环境变量 `LLMV_ADMIN_PASSWORD`。TLS 参数见 `--help`。使用 `--base-path /gateway` 将界面和 API 部署在 `/gateway/` 下（默认：`/`），采用默认路由前缀时，客户端路径以 `/gateway/proxy/` 开头。
 

@@ -4,8 +4,8 @@ services:
     ports:
       - "127.0.0.1:9090:9090"
     volumes:
-      - gateway-data:/data
+      - llm-better-view-gateway-data:/data
     restart: unless-stopped
 
 volumes:
-  gateway-data:
+  llm-better-view-gateway-data:
