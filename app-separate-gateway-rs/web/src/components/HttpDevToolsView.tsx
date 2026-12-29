@@ -177,14 +177,14 @@ function CopyCurlMenu({
 
   return (
     <>
-      <div className="cf-popover-anchor dt-payload__right" ref={ref}>
+      <div className="cf-popover-anchor" ref={ref}>
         <button
           type="button"
           className="cf-btn cf-btn--ghost cf-btn--xs"
           aria-expanded={open}
           onClick={() => setOpen((o) => !o)}
         >
-          <span>Copy</span>
+          <span>Copy cURL</span>
           <span className="cf-caret" aria-hidden="true">▾</span>
         </button>
 
@@ -318,7 +318,19 @@ function DevToolsPayload({
           </label>
         )}
         {truncated && <span className="dt-warn-inline">Truncated at capture limit</span>}
-        {extraRight}
+        <div className="dt-payload__right">
+          {body && (
+            <button
+              type="button"
+              className="cf-btn cf-btn--ghost cf-btn--xs"
+              title={truncated ? "Copy captured body (truncated)" : "Copy raw captured body"}
+              onClick={() => copyText(body, truncated ? "Captured body copied (truncated)" : "Body copied")}
+            >
+              Copy body
+            </button>
+          )}
+          {extraRight}
+        </div>
       </div>
       {body ? (
         <pre className={`dt-code ${wrap ? "" : "is-nowrap"}`}>{display}</pre>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type RefObject } from "react";
 
 interface NavEntry {
   index: string;
@@ -33,34 +33,35 @@ function buildWindowedSlots(entries: NavEntry[], curPos: number): PageSlot[] {
   return slots;
 }
 
-export function FloatingMessageNav({ watchKey }: { watchKey: string }) {
+export function FloatingMessageNav({ watchKey, contentRef }: {
+  watchKey: string;
+  contentRef: RefObject<HTMLDivElement | null>;
+}) {
   const [visible, setVisible] = useState(false);
   const [entries, setEntries] = useState<NavEntry[]>([]);
   const [curPos, setCurPos] = useState(0);
 
   useEffect(() => {
     const collect = () => {
-      const stage = document.querySelector(".cf-visual-stage");
+      const stage = contentRef.current;
       if (!stage) {
         setEntries([]);
         return;
       }
       const nodes = Array.from(stage.querySelectorAll<HTMLElement>("[data-nav-msg]"));
-      setEntries(
-        nodes.map((el) => ({
-          index: el.dataset.navMsg || "",
-          el,
-        })),
-      );
+      const next = nodes.map(el => ({ index: el.dataset.navMsg || "", el }));
+      setEntries(prev => prev.length === next.length &&
+        prev.every((entry, i) => entry.el === next[i].el && entry.index === next[i].index)
+        ? prev : next);
     };
 
     collect();
-    const stage = document.querySelector(".cf-visual-stage");
+    const stage = contentRef.current;
     if (!stage) return;
     const mo = new MutationObserver(collect);
-    mo.observe(stage, { childList: true, subtree: true });
+    mo.observe(stage, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-nav-msg"] });
     return () => mo.disconnect();
-  }, [watchKey]);
+  }, [watchKey, contentRef]);
 
   useEffect(() => {
     const onScroll = () => {
@@ -86,19 +87,21 @@ export function FloatingMessageNav({ watchKey }: { watchKey: string }) {
 
   const slots = useMemo(() => buildWindowedSlots(entries, curPos), [entries, curPos]);
 
-  if (!visible || entries.length < 2) return null;
+  if (entries.length < 2) return null;
 
   const scrollToMessagesTop = () => {
     const sec =
-      document.querySelector<HTMLElement>('[data-nav-section="Messages"]') ||
-      document.querySelector<HTMLElement>('[data-nav-section="Contents"]') ||
-      document.querySelector<HTMLElement>('[data-nav-section="Input"]') ||
+      contentRef.current?.querySelector<HTMLElement>('[data-nav-section="Messages"]') ||
+      contentRef.current?.querySelector<HTMLElement>('[data-nav-section="Contents"]') ||
+      contentRef.current?.querySelector<HTMLElement>('[data-nav-section="Input"]') ||
+      contentRef.current?.querySelector<HTMLElement>('[data-nav-section="Output"]') ||
       entries[0]?.el;
     sec?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
   return (
-    <nav className="cf-float-nav" aria-label="Message quick jump">
+    <nav className={`cf-float-nav ${visible ? "" : "is-inactive"}`}
+      aria-label="Message quick jump">
       <button
         type="button"
         className="cf-float-nav__head"

@@ -1764,6 +1764,14 @@ select:focus-visible {
   width: 100%;
   max-width: none;
   margin: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.cf-visual-content {
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 .cf-other-stage {
@@ -1964,6 +1972,7 @@ select:focus-visible {
 
 .dt-payload__bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   padding: 5px 12px;
@@ -1973,6 +1982,10 @@ select:focus-visible {
 
 .dt-payload__right {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .dt-warn-inline {
@@ -3633,16 +3646,16 @@ select:focus-visible {
   color: var(--cf-text-muted);
 }
 
-/* Floating Right-Center Message Navigator (translucent, borderless, unobtrusive) */
+/* Sticky message navigator in its own gutter: never intersects the content tools. */
 .cf-float-nav {
-  position: fixed;
-  right: 10px;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 45;
+  position: sticky;
+  top: max(12px, calc(50vh - 180px));
+  flex: 0 0 78px;
+  min-width: 0;
+  max-height: min(360px, calc(50vh - 12px));
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: stretch;
   gap: 1px;
   padding: 4px 2px;
   background: transparent;
@@ -3652,7 +3665,12 @@ select:focus-visible {
   transition: opacity 0.16s ease;
 }
 
-.cf-float-nav:hover {
+.cf-float-nav.is-inactive {
+  visibility: hidden;
+}
+
+.cf-float-nav:hover,
+.cf-float-nav:focus-within {
   opacity: 0.96;
 }
 
@@ -3665,7 +3683,8 @@ select:focus-visible {
   font-weight: 600;
   color: var(--cf-text-muted);
   text-align: right;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .cf-float-nav__head:hover {
@@ -3675,11 +3694,14 @@ select:focus-visible {
 .cf-float-nav__list {
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: stretch;
   gap: 1px;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .cf-float-nav__item {
+  flex-shrink: 0;
   padding: 1px 5px;
   border: none;
   border-radius: var(--cf-radius-sm);
@@ -3812,6 +3834,7 @@ select:focus-visible {
 }
 
 .llm-smart-viewer__body:hover .llm-floating-actions,
+.llm-smart-viewer__body:focus-within .llm-floating-actions,
 .llm-floating-actions:focus-within {
   opacity: 1;
   pointer-events: auto;
@@ -3986,3 +4009,8 @@ select:focus-visible {
 a.cf-direction-tab { text-decoration: none; }
 .cf-empty-route-url { color: inherit; font: inherit; background: transparent; border: 0; padding: 0; cursor: copy; text-align: left; overflow-wrap: anywhere; }
 a.dt-subtab { text-decoration: none; }
+
+@media (max-width: 520px) {
+  .cf-visual-stage { gap: 4px; }
+  .cf-float-nav { flex-basis: 57px; }
+}

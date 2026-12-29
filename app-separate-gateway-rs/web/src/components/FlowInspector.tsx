@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { formatDateTime } from "../grouping";
 import { parseContent } from "../protocol";
 import type { Detail, Route, Standard } from "../types";
@@ -160,6 +160,7 @@ export function FlowInspector({
   onDelete: (id: string) => void;
 }) {
 
+  const contentRef = useRef<HTMLDivElement>(null);
   const [overrideStandard, setOverrideStandard] = useState<Standard | "">("");
   const [protocolModalOpen, setProtocolModalOpen] = useState(false);
 
@@ -380,7 +381,8 @@ export function FlowInspector({
           />
         ) : (
           <div className="cf-visual-stage">
-            <LlmVisualizer
+            <div className="cf-visual-content" ref={contentRef}>
+              <LlmVisualizer
               standard={effectiveStandard}
               direction={activeTab}
               body={activeTab === "request" ? flow.request_body : flow.response_body}
@@ -388,9 +390,10 @@ export function FlowInspector({
               sseEvents={sseEventCount}
               path={flow.path}
               onSelectStandard={(next) => setOverrideStandard(next)}
-            />
+              />
+            </div>
             {showFloatNav && (
-              <FloatingMessageNav watchKey={`${flow.id}:${activeTab}:${effectiveStandard}`} />
+              <FloatingMessageNav contentRef={contentRef} watchKey={`${flow.id}:${activeTab}:${effectiveStandard}`} />
             )}
           </div>
         )}
