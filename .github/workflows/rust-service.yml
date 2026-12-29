@@ -1,45 +1,64 @@
-name: Rust service CI and release
-
+name: Gateway CI and release
 on:
   pull_request:
-    paths:
-      - 'app-separate-gateway-rs/**'
-      - 'src/components/**'
-      - 'src/lib/transfer/**'
-      - 'src/styles/**'
-      - 'src/types/**'
-      - 'src/utils/**'
-      - 'src/assets/**'
-      - '.github/workflows/rust-service.yml'
+    paths: ['app-separate-gateway-rs/**', 'src/**', '.github/workflows/rust-service.yml']
   push:
     branches: [main]
-    paths:
-      - 'app-separate-gateway-rs/**'
-      - 'src/components/**'
-      - 'src/lib/transfer/**'
-      - 'src/styles/**'
-      - 'src/types/**'
-      - 'src/utils/**'
-      - 'src/assets/**'
-      - '.github/workflows/rust-service.yml'
-    tags:
-      - 'rust-service-v*'
+    paths: ['app-separate-gateway-rs/**', 'src/**', '.github/workflows/rust-service.yml']
+    tags: ['rust-service-v*']
   workflow_dispatch:
 
 permissions:
   contents: read
+defaults:
+  run:
+    shell: bash
 
 jobs:
+  check:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      build_hash: ${{ steps.meta.outputs.hash }}
+      build_time: ${{ steps.meta.outputs.time }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        name: Check gateway version and tag
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("app-separate-gateway-rs/Cargo.toml", "rb"))["package"]["version"])')
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$GITHUB_REF_NAME" == "rust-service-v$version" ]] || {
+              echo "::error::Expected a stable tag rust-service-v$version matching Cargo.toml"
+              exit 1
+            }
+            [[ "$(jq -r .version app-separate-gateway-rs/web/package.json)" == "$version" ]]
+          fi
+          {
+            echo "version=$version"
+            echo "hash=$(git rev-parse --short=7 HEAD)"
+            echo "time=$(git show -s --format=%cI HEAD)"
+          } >> "$GITHUB_OUTPUT"
+      - name: Exercise pipe-to-bash installer (offline)
+        run: python3 app-separate-gateway-rs/tests/installer.py
+
   build:
+    needs: check
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-latest, target: linux-x86_64, archive: tar.gz}
-          - {os: ubuntu-24.04-arm, target: linux-aarch64, archive: tar.gz}
-          - {os: macos-latest, target: macos-aarch64, archive: tar.gz}
-          - {os: windows-latest, target: windows-x86_64, archive: zip}
+          - {os: ubuntu-24.04, target: linux-x86_64, host: x86_64-unknown-linux-gnu, arch: amd64}
+          - {os: ubuntu-24.04-arm, target: linux-aarch64, host: aarch64-unknown-linux-gnu, arch: arm64}
+          - {os: macos-latest, target: macos-aarch64, host: aarch64-apple-darwin}
+          - {os: windows-latest, target: windows-x86_64, host: x86_64-pc-windows-msvc}
     runs-on: ${{ matrix.os }}
+    env:
+      LLMV_BUILD_HASH: ${{ needs.check.outputs.build_hash }}
+      LLMV_BUILD_TIME: ${{ needs.check.outputs.build_time }}
+      VERSION: ${{ needs.check.outputs.version }}
+      TARGET: ${{ matrix.target }}
+      HOST_TRIPLE: ${{ matrix.host }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -53,98 +72,146 @@ jobs:
           npm ci
           npm test
           npm run build
-      - name: Install stable Rust
+      - name: Install stable Rust and check native architecture
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
-      - name: Test and compile embedded binary
+          rustc -vV | tr -d '\r' | grep -Fx "host: $HOST_TRIPLE"
+      - name: Test and compile embedded CLI
         working-directory: app-separate-gateway-rs
         run: |
           cargo test --locked
           cargo build --release --locked
+          target/release/llm-better-view --version | tr -d '\r' | grep -Fx "llm-better-view $VERSION"
       - name: Local proxy integration (Linux)
         if: runner.os == 'Linux'
         working-directory: app-separate-gateway-rs
         run: python3 tests/integration.py target/release/llm-better-view
-      - name: Package Unix release
+      - name: Package Unix and install the actual archive into a clean prefix
         if: runner.os != 'Windows'
-        shell: bash
         run: |
-          mkdir -p out
-          mkdir -p package
+          mkdir -p out package
           cp app-separate-gateway-rs/target/release/llm-better-view app-separate-gateway-rs/README.md LICENSE package/
-          tar -czf "out/llm-better-view-${{ matrix.target }}.tar.gz" -C package llm-better-view README.md LICENSE
-      - name: Package Windows release
+          tar -czf "out/llm-better-view-$TARGET.tar.gz" -C package llm-better-view README.md LICENSE
+          LLMV_TEST_ARCHIVE="$PWD/out/llm-better-view-$TARGET.tar.gz" LLMV_TEST_VERSION="$VERSION" python3 app-separate-gateway-rs/tests/installer.py
+      - name: Package Windows
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force out
           New-Item -ItemType Directory -Force package
           Copy-Item app-separate-gateway-rs/target/release/llm-better-view.exe,app-separate-gateway-rs/README.md,LICENSE package
-          Compress-Archive -Path package/* -DestinationPath "out/llm-better-view-${{ matrix.target }}.zip"
+          Compress-Archive -Path package/* -DestinationPath "out/llm-better-view-$env:TARGET.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.target }}
+          name: binary-${{ matrix.target }}
           path: out/*
+          if-no-files-found: error
+          compression-level: 0
+      - name: Build and smoke-test native container
+        if: runner.os == 'Linux'
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p gateway-dist
+          cp package/llm-better-view gateway-dist/
+          image="gateway-ci:$ARCH"
+          docker build --platform "linux/$ARCH" --provenance=false -f app-separate-gateway-rs/Dockerfile --build-arg GATEWAY_BINARY_STAGE=prebuilt \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" --label "org.opencontainers.image.version=$VERSION" -t "$image" .
+          docker run --rm "$image" --version | grep -Fx "llm-better-view $VERSION"
+          cid=$(docker run -d -p 127.0.0.1::9090 "$image")
+          trap 'docker logs "$cid"; docker rm -fv "$cid" >/dev/null' EXIT
+          port=$(docker port "$cid" 9090/tcp | cut -d: -f2)
+          curl --noproxy '*' -fsS --retry 20 --retry-connrefused --retry-delay 1 "http://127.0.0.1:$port/" -o index.html
+          grep -q 'id="root"' index.html
+          curl --noproxy '*' -fsS "http://127.0.0.1:$port/_admin/session" | jq -e 'type == "object"'
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_EVENT_NAME" == push ]]; then
+            docker save "$image" | gzip -1 > "image-$ARCH.tar.gz"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/rust-service-v')
+        with:
+          name: image-${{ matrix.arch }}
+          path: image-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
 
-  release:
-    if: startsWith(github.ref, 'refs/tags/rust-service-v')
-    needs: build
-    runs-on: ubuntu-latest
+  publish-cli:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/rust-service-v')
+    needs: [check, build]
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
+          pattern: binary-*
           path: release
           merge-multiple: true
-      - name: Publish binary assets
+      - name: Prepare self-contained installer and checksums
+        run: |
+          sed -e "s|@RELEASE_TAG@|$GITHUB_REF_NAME|g" -e "s|@RELEASE_REPO@|$GITHUB_REPOSITORY|g" \
+            app-separate-gateway-rs/install.sh > release/install.sh
+          bash -n release/install.sh
+          cd release
+          sha256sum -- *.tar.gz *.zip install.sh > SHA256SUMS
+          sha256sum --check SHA256SUMS
+      - name: Publish CLI release (leave userscript Latest unchanged)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd release
-          sha256sum *.tar.gz *.zip > SHA256SUMS
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" ./* --clobber
-          else
-            gh release create "$GITHUB_REF_NAME" ./* --verify-tag --generate-notes --title "LLM Better View Service ${GITHUB_REF_NAME#rust-service-v}"
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" == "$(git rev-parse HEAD)" ]]
+          if gh release view "$GITHUB_REF_NAME" --json assets,tagName,isDraft,isPrerelease > "$RUNNER_TEMP/prior.json"; then
+            # Retrying a completed job must never overwrite a published release.
+            jq -e --arg tag "$GITHUB_REF_NAME" '.tagName == $tag and (.isDraft == false) and (.isPrerelease == false)' "$RUNNER_TEMP/prior.json"
+            diff -u <(cd release && printf '%s\n' * | LC_ALL=C sort) <(jq -r '.assets[].name' "$RUNNER_TEMP/prior.json" | LC_ALL=C sort)
+            gh release download "$GITHUB_REF_NAME" --dir "$RUNNER_TEMP/prior"
+            cmp release/SHA256SUMS "$RUNNER_TEMP/prior/SHA256SUMS"
+            (cd "$RUNNER_TEMP/prior" && sha256sum --check "$GITHUB_WORKSPACE/release/SHA256SUMS")
+            echo 'Existing published release matches these exact assets; nothing overwritten.'
+            exit 0
           fi
+          gh release create "$GITHUB_REF_NAME" release/* --verify-tag --latest=false --generate-notes \
+            --title "LLM Better View Gateway $VERSION"
 
-  docker:
-    if: startsWith(github.ref, 'refs/tags/rust-service-v')
-    needs: build
-    runs-on: ubuntu-latest
+  publish-image:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/rust-service-v')
+    needs: [check, build]
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-      - name: Image name
-        id: image
-        shell: bash
-        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}-service" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-qemu-action@v3
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: image-*
+          path: images
+          merge-multiple: true
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - uses: docker/metadata-action@v5
-        id: meta
-        with:
-          images: ${{ steps.image.outputs.name }}
-          tags: |
-            type=match,pattern=rust-service-v(.*),group=1
-            type=raw,value=latest
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: app-separate-gateway-rs/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - name: Publish tested Linux images and multi-architecture manifest
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}-service"
+          refs=()
+          for arch in amd64 arm64; do
+            docker load --input "images/image-$arch.tar.gz"
+            [[ "$(docker image inspect --format '{{.Architecture}}' "gateway-ci:$arch")" == "$arch" ]]
+            ref="$image:$VERSION-$arch"
+            docker tag "gateway-ci:$arch" "$ref"
+            docker push "$ref"
+            refs+=("$ref")
+          done
+          docker buildx imagetools create -t "$image:$VERSION" -t "$image:latest" "${refs[@]}"
+          docker buildx imagetools inspect --raw "$image:$VERSION" | jq -e \
+            '[.manifests[].platform | [.os, .architecture]] | sort == [["linux","amd64"],["linux","arm64"]]'

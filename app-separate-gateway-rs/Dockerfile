@@ -1,4 +1,6 @@
 # Build context is the repository root to share existing protocol adapters.
+# Local builds compile from source; release CI supplies the exact native binary it tested.
+ARG GATEWAY_BINARY_STAGE=build
 FROM node:24-bookworm-slim AS web
 WORKDIR /build
 COPY app-separate-gateway-rs/web/package*.json ./app-separate-gateway-rs/web/
@@ -12,13 +14,19 @@ WORKDIR /build
 COPY app-separate-gateway-rs/Cargo.toml app-separate-gateway-rs/Cargo.lock app-separate-gateway-rs/build.rs ./app-separate-gateway-rs/
 COPY app-separate-gateway-rs/src ./app-separate-gateway-rs/src
 COPY --from=web /build/app-separate-gateway-rs/web/dist ./app-separate-gateway-rs/web/dist
-RUN cd app-separate-gateway-rs && cargo build --locked --release
+RUN cd app-separate-gateway-rs && cargo build --locked --release && cp target/release/llm-better-view /llm-better-view
 
-FROM debian:bookworm-slim
+FROM scratch AS prebuilt
+COPY gateway-dist/llm-better-view /llm-better-view
+
+FROM ${GATEWAY_BINARY_STAGE} AS binary
+
+# Same glibc baseline as the native Linux release runners.
+FROM ubuntu:24.04
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 llmv && useradd --uid 10001 --gid 10001 --home-dir /data llmv \
     && mkdir -p /data && chown 10001:10001 /data
-COPY --from=build /build/app-separate-gateway-rs/target/release/llm-better-view /usr/local/bin/llm-better-view
+COPY --from=binary /llm-better-view /usr/local/bin/llm-better-view
 COPY LICENSE /usr/share/doc/llm-better-view/LICENSE
 USER 10001:10001
 WORKDIR /data
