@@ -1,4 +1,4 @@
-use crate::classify::{Metadata, client_from_headers_json, fingerprint};
+use crate::classify::{Metadata, captured_message_count, client_from_headers_json, fingerprint};
 use anyhow::{Context, Result, anyhow, bail};
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter, types::Value as SqlValue};
 use serde::{Deserialize, Serialize};
@@ -122,6 +122,7 @@ pub struct Flow {
     pub error: Option<String>,
     pub preview_role: String,
     pub preview_text: String,
+    pub message_count: Option<i64>,
     pub client: String,
 }
 #[derive(Serialize)]
@@ -157,7 +158,7 @@ pub struct Facets {
     pub standards: Vec<(String, i64)>,
 }
 
-const COLS: &str = "id,started,finished,route,host,method,path,standard,model,key_id,key_mask,session,session_source,status,state,content_type,req_bytes,res_bytes,req_truncated,res_truncated,error,preview_role,preview_text,request_headers";
+const COLS: &str = "id,started,finished,route,host,method,path,standard,model,key_id,key_mask,session,session_source,status,state,content_type,req_bytes,res_bytes,req_truncated,res_truncated,error,preview_role,preview_text,request_headers,message_count";
 fn row_flow(r: &rusqlite::Row<'_>) -> rusqlite::Result<Flow> {
     let req_headers: String = r.get(23)?;
     Ok(Flow {
@@ -184,12 +185,13 @@ fn row_flow(r: &rusqlite::Row<'_>) -> rusqlite::Result<Flow> {
         error: r.get(20)?,
         preview_role: r.get(21)?,
         preview_text: r.get(22)?,
+        message_count: r.get(24)?,
         client: client_from_headers_json(&req_headers),
     })
 }
 impl Db {
     pub fn open(path: &Path) -> Result<Self> {
-        let c = Connection::open(path).context("open SQLite")?;
+        let mut c = Connection::open(path).context("open SQLite")?;
         c.busy_timeout(std::time::Duration::from_secs(5))?;
         c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;
             CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY,v TEXT NOT NULL);
@@ -200,7 +202,7 @@ impl Db {
             standard TEXT NOT NULL, model TEXT NOT NULL,key_id TEXT NOT NULL,key_mask TEXT NOT NULL,session TEXT NOT NULL,session_source TEXT NOT NULL,
             status INTEGER,state TEXT NOT NULL DEFAULT 'pending',content_type TEXT NOT NULL DEFAULT '',req_bytes INTEGER NOT NULL,res_bytes INTEGER NOT NULL DEFAULT 0,
             req_truncated INTEGER NOT NULL,res_truncated INTEGER NOT NULL DEFAULT 0,error TEXT,request_headers TEXT NOT NULL,response_headers TEXT NOT NULL DEFAULT '[]',
-            request_body BLOB NOT NULL,response_id TEXT,preview_role TEXT NOT NULL DEFAULT '',preview_text TEXT NOT NULL DEFAULT '');
+            request_body BLOB NOT NULL,response_id TEXT,preview_role TEXT NOT NULL DEFAULT '',preview_text TEXT NOT NULL DEFAULT '',message_count INTEGER);
             CREATE TABLE IF NOT EXISTS chunks(flow_id TEXT NOT NULL REFERENCES flows(id) ON DELETE CASCADE,seq INTEGER NOT NULL,data BLOB NOT NULL,PRIMARY KEY(flow_id,seq));
             CREATE INDEX IF NOT EXISTS flow_time ON flows(started DESC,id DESC);
             CREATE INDEX IF NOT EXISTS flow_host ON flows(host,started DESC);
@@ -221,6 +223,29 @@ impl Db {
         }
         if !existing_cols.iter().any(|col| col == "preview_text") {
             c.execute("ALTER TABLE flows ADD COLUMN preview_text TEXT NOT NULL DEFAULT ''", [])?;
+        }
+        if !existing_cols.iter().any(|col| col == "message_count") {
+            // Alter and backfill atomically. Parse one captured body at a time,
+            // only at migration, and never infer missing/truncated bodies.
+            let tx = c.transaction()?;
+            tx.execute("ALTER TABLE flows ADD COLUMN message_count INTEGER", [])?;
+            {
+                let mut next = tx.prepare("SELECT rowid,standard,request_body FROM flows WHERE rowid>? AND req_truncated=0 AND req_bytes=length(request_body) AND standard IN ('openai','claude','gemini','openai-response') ORDER BY rowid LIMIT 1")?;
+                let mut update = tx.prepare("UPDATE flows SET message_count=? WHERE rowid=?")?;
+                let mut last_rowid = i64::MIN;
+                loop {
+                    let row: Option<(i64, String, Vec<u8>)> = next.query_row(
+                        [last_rowid],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    ).optional()?;
+                    let Some((rowid, standard, body)) = row else { break; };
+                    if let Some(count) = captured_message_count(&standard, &body) {
+                        update.execute(params![count,rowid])?;
+                    }
+                    last_rowid = rowid;
+                }
+            }
+            tx.commit()?;
         }
         let mut sstmt = c.prepare("PRAGMA table_info(sessions)")?;
         let sess_cols: Vec<String> = sstmt
@@ -404,8 +429,8 @@ impl Db {
                 // Scope even shared affinity ids to the configured route.
                 row.session=fingerprint(&salt,&format!("{}:{}",row.route,row.session));
             }
-            c.execute("INSERT INTO flows(id,started,route,host,method,path,standard,model,key_id,key_mask,session,session_source,req_bytes,req_truncated,request_headers,request_body,preview_role,preview_text) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            params![row.id,row.started,row.route,row.host,row.method,row.path,row.standard,row.model,row.key_id,row.key_mask,row.session,row.session_source,row.req_bytes,row.req_truncated,request_headers,body,row.preview_role,row.preview_text])?;
+            c.execute("INSERT INTO flows(id,started,route,host,method,path,standard,model,key_id,key_mask,session,session_source,req_bytes,req_truncated,request_headers,request_body,preview_role,preview_text,message_count) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            params![row.id,row.started,row.route,row.host,row.method,row.path,row.standard,row.model,row.key_id,row.key_mask,row.session,row.session_source,row.req_bytes,row.req_truncated,request_headers,body,row.preview_role,row.preview_text,row.message_count])?;
             Ok(())
         }).await
     }
@@ -529,7 +554,7 @@ impl Db {
     }
     pub async fn detail(&self, id: String) -> Result<Option<Detail>> {
         self.call(move|c|{
-        let base=c.query_row(&format!("SELECT {COLS},response_headers,request_body FROM flows WHERE id=?"),[&id],|r|Ok((row_flow(r)?,r.get::<_,String>(23)?,r.get::<_,String>(24)?,r.get::<_,Vec<u8>>(25)?))).optional()?;
+        let base=c.query_row(&format!("SELECT {COLS},response_headers,request_body FROM flows WHERE id=?"),[&id],|r|Ok((row_flow(r)?,r.get::<_,String>(23)?,r.get::<_,String>(25)?,r.get::<_,Vec<u8>>(26)?))).optional()?;
         let Some((flow,h1,h2,req))=base else{return Ok(None)};
         let mut s=c.prepare("SELECT data FROM chunks WHERE flow_id=? ORDER BY seq")?;
         let mut res=Vec::new(); let mut rows=s.query([&id])?;while let Some(r)=rows.next()?{res.extend(r.get::<_,Vec<u8>>(0)?);}

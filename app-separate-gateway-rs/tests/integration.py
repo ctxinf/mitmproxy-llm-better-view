@@ -302,6 +302,71 @@ def test_proxy_prefix_and_spa():
             upstream.shutdown();upstream.server_close()
     print("PASS configurable proxy prefix, auth/CSRF, all HTTP methods, path/query, persistence, build epoch and SPA deep links")
 
+def test_message_count():
+    with tempfile.TemporaryDirectory(prefix="llmv-message-count-") as tmp:
+        db=Path(tmp)/"flows.sqlite"
+        port=free_port()
+        upstream=http.server.ThreadingHTTPServer(("127.0.0.1",0),Mock)
+        threading.Thread(target=upstream.serve_forever,daemon=True).start()
+        try:
+            with server(tmp,db,port,extra=("--no-auth",)):
+                route={"name":"counts","upstream":f"http://127.0.0.1:{upstream.server_port}","enabled":True}
+                assert request(port,"/_admin/routes","PUT",route)[0]==204
+                cases=[
+                    ("v1/chat/completions",{"model":"chat","messages":[{"role":"system","content":"system"},{"role":"user","content":"hi"}]},2),
+                    ("v1/messages",{"model":"claude","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":"ok"},{"role":"user","content":"next"}]},3),
+                    ("v1beta/models/gemini:generateContent",{"contents":[{"role":"user","parts":[{"text":"hi"}]}]},1),
+                    ("v1internal:streamGenerateContent",{"request":{"contents":[{},{}]}},2),
+                    ("v1/responses",{"model":"responses","input":[{"type":"message","role":"user","content":"hi"},{"type":"function_call_output","call_id":"x","output":"hi"}]},2),
+                    ("v1/responses",{"model":"responses","input":"hello"},1),
+                    ("v1/chat/completions",{"model":"chat","messages":[]},0),
+                    ("v1/chat/completions",{"model":"chat","messages":None},None),
+                    ("v1/chat/completions",{"model":"chat","messages":{"role":"user"}},None),
+                    ("v1/chat/completions",{"model":"chat"},None),
+                    ("other",{"messages":[{},{}]},None),
+                ]
+                expected={}
+                for path,payload,count in cases:
+                    assert request(port,"/proxy/counts/"+path,"POST",payload)[0]==201
+                    # Use the newest unobserved ID rather than relying on millisecond ordering.
+                    items=data(port,"/_admin/flows?limit=100")["items"]
+                    item=next(r for r in items if r["id"] not in expected)
+                    assert item["message_count"]==count,(path,item)
+                    detail=data(port,"/_admin/flows/"+item["id"])
+                    assert detail["message_count"]==count and json.loads(detail["request_body"])==payload
+                    expected[item["id"]]=count
+                settings=data(port,"/_admin/settings")
+                assert request(port,"/_admin/settings","PUT",{**settings,"capture_bytes":8})[0]==200
+                assert request(port,"/proxy/counts/v1/chat/completions","POST",{"model":"truncated","messages":[{},{}]})[0]==201
+                truncated=data(port,"/_admin/flows?model=truncated")["items"][0]
+                assert truncated["req_truncated"] and truncated["message_count"]==2
+                assert request(port,"/_admin/settings","PUT",{**settings,"capture_bytes":0})[0]==200
+                assert request(port,"/proxy/counts/v1/messages","POST",{"model":"uncaptured","messages":[{},{},{}]})[0]==201
+                uncaptured=data(port,"/_admin/flows?model=uncaptured")["items"][0]
+                assert uncaptured["req_truncated"] and uncaptured["message_count"]==3
+            with server(tmp,db,port):
+                # Newly computed counts survive restart even when capture was off.
+                assert data(port,"/_admin/flows?model=truncated")["items"][0]["message_count"]==2
+                assert data(port,"/_admin/flows?model=uncaptured")["items"][0]["message_count"]==3
+            with sqlite3.connect(db) as conn:
+                # Simulate an existing pre-count schema (only the new column removed).
+                conn.execute("ALTER TABLE flows DROP COLUMN message_count")
+                malformed=next(id for id,count in expected.items() if count is None)
+                invalid=b'{"messages":['
+                conn.execute("UPDATE flows SET request_body=?,req_bytes=? WHERE id=?",(invalid,len(invalid),malformed))
+            with server(tmp,db,port):
+                items=data(port,"/_admin/flows?limit=100")["items"]
+                expected[truncated["id"]]=None
+                expected[uncaptured["id"]]=None
+                assert {r["id"]:r["message_count"] for r in items}==expected
+                assert data(port,"/_admin/flows/"+truncated["id"])["message_count"] is None
+            with server(tmp,db,port):
+                # Migration is idempotent and never re-infers unknown capture.
+                assert {r["id"]:r["message_count"] for r in data(port,"/_admin/flows?limit=100")["items"]}==expected
+        finally:
+            upstream.shutdown();upstream.server_close()
+    print("PASS protocol message counts, null/zero, full-before-truncation and historical migration")
+
 def test_default_database():
     """Renaming the executable/default directory must not lose existing data."""
     with tempfile.TemporaryDirectory(prefix="llmv-db-path-") as tmp:
@@ -390,6 +455,7 @@ def test_default_database():
 if __name__ == "__main__":
     main()
     test_default_database()
+    test_message_count()
     test_proxy_prefix_and_spa()
     from relay_compat import run as verify_relays
     verify_relays(server, free_port, request, data)

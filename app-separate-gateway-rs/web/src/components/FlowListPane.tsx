@@ -38,6 +38,7 @@ const FIELD_LABELS: Record<DisplayFieldId, string> = {
   key: "Masked API key",
   method: "Method",
   path: "Path",
+  message_count: "Message count",
   ago: "Relative time (ago)",
   preview: "Message preview",
 };
@@ -378,9 +379,20 @@ export function FlowListPane({
       case "path":
         return (
           <span key="path" className="cf-flow-row__path" title={mapping.summary}>
-            {flow.path}
+            {flow.path.split("?", 1)[0]}
           </span>
         );
+      case "message_count": {
+        const count = flow.message_count;
+        if (count == null) return null;
+        const source = flow.standard === "gemini" ? "contents" : flow.standard === "openai-response" ? "input" : "messages";
+        const title = `Message count: ${count} ${count === 1 ? "item" : "items"} in request.${source}${source === "input" ? " (single string = 1)" : ""}; not conversation turns`;
+        return (
+          <span key="message_count" className="cf-flow-row__message-count cf-tabular" title={title} aria-label={title}>
+            [{count}]
+          </span>
+        );
+      }
       case "ago":
         return (
           <span

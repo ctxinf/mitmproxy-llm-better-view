@@ -16,6 +16,7 @@ export type DisplayFieldId =
   | "key"
   | "method"
   | "path"
+  | "message_count"
   | "ago"
   | "preview";
 
@@ -26,7 +27,7 @@ export interface DisplayLayout {
 }
 
 export const DEFAULT_DISPLAY_LAYOUT: DisplayLayout = {
-  line1: ["time", "icon", "host", "client", "model", "key", "method", "path", "ago"],
+  line1: ["time", "icon", "host", "client", "model", "key", "method", "path", "message_count", "ago"],
   line2: ["preview"],
   enabled: {
     time: false,
@@ -37,6 +38,7 @@ export const DEFAULT_DISPLAY_LAYOUT: DisplayLayout = {
     key: false,
     method: false,
     path: false,
+    message_count: false,
     ago: true,
     preview: false,
   },
@@ -66,6 +68,7 @@ export interface Flow {
   error: string | null;
   preview_role?: string;
   preview_text?: string;
+  message_count?: number | null;
   client?: string;
 }
 export interface Detail extends Flow {

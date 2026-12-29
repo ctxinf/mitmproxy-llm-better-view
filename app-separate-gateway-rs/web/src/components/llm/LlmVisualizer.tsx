@@ -151,7 +151,9 @@ export function LlmVisualizer({
 
   return (
     <VisualizerErrorBoundary key={`${standard}:${direction}:${body.length}`} fallbackText={body}>
-      {renderTypedView()}
+      <div className="llm-provider-theme" data-llm-standard={standard}>
+        {renderTypedView()}
+      </div>
     </VisualizerErrorBoundary>
   );
 }

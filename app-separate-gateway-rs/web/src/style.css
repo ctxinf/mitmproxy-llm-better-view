@@ -1460,6 +1460,14 @@ select:focus-visible {
   min-width: 0;
 }
 
+.cf-flow-row__message-count {
+  font-family: var(--cf-font-mono);
+  font-size: 11px;
+  color: var(--cf-text-muted);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .cf-flow-row__tail {
   display: inline-flex;
   align-items: center;
@@ -2754,6 +2762,30 @@ select:focus-visible {
   flex-direction: column;
   gap: 8px;
   width: 100%;
+}
+
+/* Same subject colors and summary tint as Dashboard.vue / CollapsibleSection.vue. */
+.llm-provider-theme {
+  display: contents;
+  --llm-subject-color: #e2e8f0;
+  --llm-section-head-bg: color-mix(in srgb, var(--llm-subject-color) 20%, transparent);
+  --llm-section-head-hover: color-mix(in srgb, var(--llm-subject-color) 30%, transparent);
+}
+
+.llm-provider-theme[data-llm-standard="openai"] {
+  --llm-subject-color: #08080866;
+}
+
+.llm-provider-theme[data-llm-standard="openai-response"] {
+  --llm-subject-color: #21212166;
+}
+
+.llm-provider-theme[data-llm-standard="claude"] {
+  --llm-subject-color: #d97757;
+}
+
+.llm-provider-theme[data-llm-standard="gemini"] {
+  --llm-subject-color: #3185fe;
 }
 
 .llm-section {

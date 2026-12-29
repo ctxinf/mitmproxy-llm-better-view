@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory(prefix='gateway-browser-') as tmp:
                 assert i.request(port,'/_admin/routes','PUT',{'name':'local','upstream':f'http://127.0.0.1:{upstream.server_port}/base','enabled':True})[0] == 204
                 page.go_back()
                 expect(page.get_by_role('button',name=f'{origin}/relay/custom/local')).to_be_visible()
-                assert i.request(port,'/relay/custom/local/v1/chat/completions','POST',{'model':'browser-smoke','messages':[{'role':'user','content':'test'}]})[0] == 201
+                assert i.request(port,'/relay/custom/local/v1/chat/completions?stream=false','POST',{'model':'browser-smoke','messages':[{'role':'system','content':'style'},{'role':'user','content':'test'}]})[0] == 201
                 page.reload()
                 row = page.locator('button.cf-flow-row').first
                 expect(row).to_be_visible()
@@ -38,11 +38,19 @@ with tempfile.TemporaryDirectory(prefix='gateway-browser-') as tmp:
                 # These checkbox labels are independent, and both default to off.
                 method = dialog.get_by_text('Method',exact=True)
                 path = dialog.get_by_text('Path',exact=True)
+                count = dialog.get_by_role('checkbox',name='Message count')
+                badge = row.locator('.cf-flow-row__message-count')
+                expect(count).not_to_be_checked()
+                expect(badge).to_have_count(0)
+                count.check()
+                expect(badge).to_have_text('[2]')
+                expect(badge).to_have_attribute('title','Message count: 2 items in request.messages; not conversation turns')
                 method.click()
                 expect(row.locator('.cf-method')).to_have_text('POST')
                 expect(row.locator('.cf-flow-row__path')).to_have_count(0)
                 path.click()
                 expect(row.locator('.cf-flow-row__path')).to_have_text('/base/v1/chat/completions')
+                assert '?stream=false' in row.locator('.cf-flow-row__path').get_attribute('title')
                 method.click()
                 expect(row.locator('.cf-method')).to_have_count(0)
                 page.keyboard.press('Escape')

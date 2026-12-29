@@ -4,14 +4,15 @@ import { migrateDisplayLayout } from "./displayLayout";
 import { DEFAULT_DISPLAY_LAYOUT } from "./types";
 
 test("old combined field retains position and checked state for both new fields", () => {
-  const { method, ...oldEnabled } = DEFAULT_DISPLAY_LAYOUT.enabled;
+  const { method, message_count, ...oldEnabled } = DEFAULT_DISPLAY_LAYOUT.enabled;
   for (const path of [true, false]) {
     const got = migrateDisplayLayout({
       line1: ["key", "host", "model", "icon", "client", "ago", "time"],
       line2: ["preview", "path"],
       enabled: { ...oldEnabled, path },
     });
-    assert.deepEqual(got.line1, ["key", "host", "model", "icon", "client", "ago", "time"]);
+    assert.deepEqual(got.line1, ["key", "host", "model", "icon", "client", "ago", "time", "message_count"]);
+    assert.equal(got.enabled.message_count, false);
     assert.deepEqual(got.line2, ["preview", "method", "path"]);
     assert.equal(got.enabled.method, path);
     assert.equal(got.enabled.path, path);
@@ -34,8 +35,8 @@ test("missing or unknown fields recover safely without duplicating known fields"
   const result = migrateDisplayLayout({line1: ["path", "bogus", "path"], line2: ["path"], enabled: {path: false}});
   assert.equal(result.line1[0], "method");
   assert.equal(result.line1[1], "path");
-  assert.equal(new Set([...result.line1, ...result.line2]).size, 10);
-  assert.equal(result.line1.length + result.line2.length, 10);
+  assert.equal(new Set([...result.line1, ...result.line2]).size, 11);
+  assert.equal(result.line1.length + result.line2.length, 11);
 });
 
 import { createElement } from "react";
@@ -63,14 +64,14 @@ test("custom proxy prefix route mappings retain upstream prefix stripping", () =
 
 test("rendered flow rows show Method and Path independently and on assigned lines", () => {
   const noop = () => {};
-  function markup(method: boolean, path: boolean) {
+  function markup(method: boolean, path: boolean, countEnabled = false, count: number | null = 7, standard: Flow["standard"] = "openai") {
     const displayLayout: DisplayLayout = {
       line1: DEFAULT_DISPLAY_LAYOUT.line1.filter(id => id !== "path"),
       line2: ["path", "preview"],
-      enabled: { ...DEFAULT_DISPLAY_LAYOUT.enabled, method, path },
+      enabled: { ...DEFAULT_DISPLAY_LAYOUT.enabled, method, path, message_count: countEnabled },
     };
     return renderToStaticMarkup(createElement(FlowListPane, {
-      groups: groupFlows([row], false, false, 30), total: 1, offset: 0, pageSize: 100,
+      groups: groupFlows([{ ...row, message_count: count, standard }], false, false, 30), total: 1, offset: 0, pageSize: 100,
       itemCount: 1, selectedId: "", facets: { hosts: [], models: [], keys: [], standards: [] },
       standard: "", onStandardChange: noop, host: "", onHostChange: noop,
       model: "", onModelChange: noop, apiKey: "", onApiKeyChange: noop,
@@ -83,6 +84,11 @@ test("rendered flow rows show Method and Path independently and on assigned line
   assert.match(markup(true, false), /class="cf-method"[^>]*>POST<\/span>/);
   assert.doesNotMatch(markup(true, false), /class="cf-flow-row__path"/);
   assert.doesNotMatch(markup(false, true), /class="cf-method"/);
-  assert.match(markup(false, true), /class="cf-flow-row__path"[^>]*>\/api\/v1\/chat\?stream=true<\/span>/);
+  assert.match(markup(false, true), /class="cf-flow-row__path"[^>]*>\/api\/v1\/chat<\/span>/);
   assert.match(markup(true, true), /cf-flow-row__top[\s\S]*class="cf-method"[\s\S]*cf-flow-row__line2[\s\S]*class="cf-flow-row__path"/);
+  assert.doesNotMatch(markup(false, false), /cf-flow-row__message-count/);
+  assert.match(markup(false, false, true, 7), /title="Message count: 7 items in request\.messages; not conversation turns"[^>]*>\[7\]<\/span>/);
+  assert.match(markup(false, false, true, 0, "gemini"), /Message count: 0 items in request\.contents[^>]*>\[0\]<\/span>/);
+  assert.match(markup(false, false, true, 1, "openai-response"), /Message count: 1 item in request\.input[^>]*>\[1\]<\/span>/);
+  assert.doesNotMatch(markup(false, false, true, null), /cf-flow-row__message-count/);
 });

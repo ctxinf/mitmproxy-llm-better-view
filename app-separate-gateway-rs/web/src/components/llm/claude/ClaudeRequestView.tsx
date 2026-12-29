@@ -10,6 +10,7 @@ import { SmartViewer } from "../shared/SmartViewer";
 import { SubMessageItem } from "../shared/SubMessageItem";
 import { ToolArgs } from "../shared/ToolArgs";
 import { ToolItem } from "../shared/ToolItem";
+import { ClaudeThinking, type RedactedThinkingBlock } from "./ClaudeThinking";
 
 function scrollToDomId(id: string) {
   document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -24,7 +25,7 @@ function ClaudeMessageView({ message, index }: { message: ClaudeMessage; index: 
         ? hashId(`${index}-${message.role}-blocks-${content.length}`)
         : hashId(`${index}-${message.role}-empty`);
 
-  const blocks: (Exclude<ContentBlock, string> & { _id: string })[] =
+  const blocks: ((Exclude<ContentBlock, string> | RedactedThinkingBlock) & { _id: string })[] =
     typeof content === "string"
       ? [{ type: "text", text: content, _id: "content-0" }]
       : Array.isArray(content)
@@ -55,19 +56,15 @@ function ClaudeMessageView({ message, index }: { message: ClaudeMessage; index: 
         {blocks.map((block, subIdx) => {
           if (block.type === "thinking") {
             return (
-              <SubMessageItem
+              <ClaudeThinking
                 key={block._id}
-                id={`${msgHash}-${block._id}`}
-                index={`${index}-${subIdx + 1}`}
-                badgeType="thinking"
-                badgeText="THINKING"
-                storagePrefix="claude-sub"
-              >
-                <div className="llm-reasoning-box">
-                  <SmartViewer text={block.thinking} />
-                </div>
-              </SubMessageItem>
+                text={typeof block.thinking === "string" ? block.thinking : undefined}
+              />
             );
+          }
+
+          if (block.type === "redacted_thinking") {
+            return <ClaudeThinking key={block._id} redacted />;
           }
 
           if (block.type === "text") {

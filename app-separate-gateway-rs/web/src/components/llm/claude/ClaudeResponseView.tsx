@@ -6,6 +6,7 @@ import { OtherFieldsTable } from "../shared/OtherFieldsTable";
 import { RoleBadge } from "../shared/RoleBadge";
 import { SmartViewer } from "../shared/SmartViewer";
 import { ToolArgs } from "../shared/ToolArgs";
+import { ClaudeThinking, type RedactedThinkingBlock } from "./ClaudeThinking";
 
 function stopReasonClass(reason: string | null | undefined): string {
   switch (reason) {
@@ -26,21 +27,17 @@ function ClaudeResponseBlockCard({
   block,
   index,
 }: {
-  block: ResponseContentBlock;
+  block: ResponseContentBlock | RedactedThinkingBlock;
   index: number;
 }) {
   if (block.type === "thinking") {
     return (
-      <div className="llm-res-block">
-        <div className="llm-res-block__head">
-          <RoleBadge role="thinking" label="THINK" />
-          <span className="llm-msg__index">#{index + 1}</span>
-        </div>
-        <div className="llm-reasoning-box">
-          <SmartViewer text={block.thinking} />
-        </div>
-      </div>
+      <ClaudeThinking text={typeof block.thinking === "string" ? block.thinking : undefined} defaultOpen />
     );
+  }
+
+  if (block.type === "redacted_thinking") {
+    return <ClaudeThinking redacted />;
   }
 
   if (block.type === "text") {

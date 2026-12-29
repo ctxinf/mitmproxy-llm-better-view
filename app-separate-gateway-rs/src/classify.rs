@@ -15,6 +15,7 @@ pub struct Metadata {
     pub previous_response_id: Option<String>,
     pub preview_role: String,
     pub preview_text: String,
+    pub message_count: Option<i64>,
 }
 
 pub fn parse_client_from_ua(ua: &str) -> String {
@@ -248,12 +249,34 @@ pub fn safe_path(url: &Url) -> String {
     }
 }
 
+// Count protocol-level history items, not semantic turns or tokens. For wrapped
+// requests (Gemini internal clients), use the same input as classification.
+fn request_payload(parsed: &Value) -> &Value {
+    parsed.get("request").filter(|v| v.is_object()).unwrap_or(parsed)
+}
+
+fn count_message_items(standard: &str, input: &Value) -> Option<i64> {
+    let field = match standard {
+        "openai" | "claude" => input.get("messages"),
+        "gemini" => input.get("contents"),
+        "openai-response" => input.get("input"),
+        _ => None,
+    }?;
+    if standard == "openai-response" && field.is_string() {
+        return Some(1);
+    }
+    field.as_array().and_then(|a| i64::try_from(a.len()).ok())
+}
+
+// Used only by the one-time migration for full, captured requests.
+pub fn captured_message_count(standard: &str, body: &[u8]) -> Option<i64> {
+    let parsed = serde_json::from_slice(body).ok()?;
+    count_message_items(standard, request_payload(&parsed))
+}
+
 pub fn classify(url: &Url, headers: &HeaderMap, body: &[u8], salt: &[u8]) -> Metadata {
     let parsed: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
-    let input = parsed
-        .get("request")
-        .filter(|v| v.is_object())
-        .unwrap_or(&parsed);
+    let input = request_payload(&parsed);
     let path = url.path().to_ascii_lowercase();
     let contains = |name: &str| input.get(name).is_some();
     // Match existing Vue judge.ts, keeping Responses separate from Chat Completions.
@@ -390,6 +413,7 @@ pub fn classify(url: &Url, headers: &HeaderMap, body: &[u8], salt: &[u8]) -> Met
         previous_response_id,
         preview_role,
         preview_text,
+        message_count: count_message_items(standard, input),
     }
 }
 
@@ -405,6 +429,23 @@ pub fn response_id(value: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn message_count_protocols() {
+        for (standard, body, expected) in [
+            ("openai", r#"{"messages":[{},{}]}"#, Some(2)),
+            ("claude", r#"{"messages":[]}"#, Some(0)),
+            ("openai", r#"{"messages":null}"#, None),
+            ("claude", r#"{"messages":"hi"}"#, None),
+            ("gemini", r#"{"request":{"contents":[{}]}}"#, Some(1)),
+            ("openai-response", r#"{"input":"hello"}"#, Some(1)),
+            ("openai-response", r#"{"input":[]}"#, Some(0)),
+            ("other", r#"{"messages":[{}]}"#, None),
+            ("openai", r#"{"messages":["#, None),
+        ] {
+            assert_eq!(captured_message_count(standard, body.as_bytes()), expected);
+        }
+    }
+
     #[test]
     fn classify_and_redact() {
         let url = Url::parse("https://example.test/v1/responses?key=secret&a=1").unwrap();
