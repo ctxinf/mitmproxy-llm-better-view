@@ -1,6 +1,6 @@
 [package]
-name = "llm-better-view"
-version = "0.2.1"
+name = "llm-better-view-gateway"
+version = "0.2.2"
 edition = "2024"
 license = "GPL-3.0-only"
 description = "Standalone HTTP reverse proxy and SQLite LLM traffic viewer"

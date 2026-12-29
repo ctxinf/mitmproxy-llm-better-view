@@ -5,6 +5,7 @@ on:
     tags:
       - '*'
       - '!rust-service-v*'
+      - '!llm-better-view-gateway-v*'
 
 jobs:
   build-and-release:

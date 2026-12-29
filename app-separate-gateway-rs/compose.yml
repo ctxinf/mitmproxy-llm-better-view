@@ -1,6 +1,6 @@
 services:
   gateway:
-    image: ghcr.io/ctxinf/mitmproxy-llm-better-view-service:latest
+    image: ghcr.io/ctxinf/llm-better-view-gateway:latest
     ports:
       - "127.0.0.1:9090:9090"
     volumes:

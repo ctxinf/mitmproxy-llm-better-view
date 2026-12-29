@@ -3,13 +3,13 @@
 # Download the install.sh asset of the gateway release you want, not /releases/latest.
 set -euo pipefail
 
-die() { printf 'llm-better-view: %s\n' "$*" >&2; exit 1; }
+die() { printf 'llm-better-view-gateway: %s\n' "$*" >&2; exit 1; }
 
 install_gateway() (
     tag='@RELEASE_TAG@'
     repo='@RELEASE_REPO@'
-    [[ "$tag" =~ ^rust-service-v[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
-        die 'Use install.sh from a published rust-service-vX.Y.Z release.'
+    [[ "$tag" =~ ^llm-better-view-gateway-v[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+        die 'Use install.sh from a published llm-better-view-gateway-vX.Y.Z release.'
     case "$(uname -s):$(uname -m)" in
         Linux:x86_64) target=linux-x86_64 ;;
         Linux:aarch64|Linux:arm64) target=linux-aarch64 ;;
@@ -19,13 +19,13 @@ install_gateway() (
 
     dest=${LLMV_INSTALL_DIR:-${HOME:?HOME is unset; set LLMV_INSTALL_DIR}/.local/bin}
     [[ "$dest" = /* ]] || die 'LLMV_INSTALL_DIR must be an absolute path.'
-    binary="$dest/llm-better-view"
+    binary="$dest/llm-better-view-gateway"
     [[ ! -d "$binary" ]] || die "$binary is a directory."
 
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/llmv-install.XXXXXXXX")
     staged=''
     trap 'rm -rf -- "$tmp"; if [[ -n "$staged" ]]; then rm -f -- "$staged"; fi' EXIT
-    asset="llm-better-view-$target.tar.gz"
+    asset="llm-better-view-gateway-$target.tar.gz"
     base="https://github.com/$repo/releases/download/$tag"
     fetch() {
         curl --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --silent --show-error --location \
@@ -46,13 +46,13 @@ install_gateway() (
     [[ "${actual%% *}" = "$expected" ]] || die "Checksum mismatch for $asset; nothing installed."
 
     mkdir -p -- "$dest"
-    staged=$(mktemp "$dest/.llm-better-view.XXXXXXXX")
+    staged=$(mktemp "$dest/.llm-better-view-gateway.XXXXXXXX")
     # Stream ONLY the named binary to the staging file; no archive path is extracted.
-    tar -xOzf "$tmp/$asset" llm-better-view > "$staged"
+    tar -xOzf "$tmp/$asset" llm-better-view-gateway > "$staged"
     chmod 0755 "$staged"
     # Ensure the local loader/architecture can run it before replacing an existing install.
     version=$("$staged" --version) || die 'Binary does not run on this system; existing install kept.'
-    [[ "$version" = "llm-better-view ${tag#rust-service-v}" ]] || die "Unexpected version: $version"
+    [[ "$version" = "llm-better-view-gateway ${tag#llm-better-view-gateway-v}" ]] || die "Unexpected version: $version"
     mv -f -- "$staged" "$binary"
     staged=''
     printf 'Installed %s at %s\nRun: %s\n' "$version" "$binary" "$binary"

@@ -11,8 +11,8 @@ import tempfile
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "install.sh"
-TAG = "rust-service-v0.2.0"
-BIN = "llm-better-view"
+TAG = "llm-better-view-gateway-v0.2.2"
+BIN = "llm-better-view-gateway"
 
 
 class Installer(unittest.TestCase):
@@ -37,7 +37,7 @@ while [ "$1" != --output ]; do shift; done
 out=$2
 url=$3
 case "$url" in
-    https://github.com/owner/repo/releases/download/rust-service-v0.2.0/*) ;;
+    https://github.com/owner/repo/releases/download/llm-better-view-gateway-v0.2.2/*) ;;
     *) echo "wrong download URL" >&2; exit 1 ;;
 esac
 cp "$FIXTURES/${url##*/}" "$out"
@@ -49,9 +49,9 @@ cp "$FIXTURES/${url##*/}" "$out"
         path.chmod(0o755)
 
     def fixture(self, target, payload=None):
-        filename = f"llm-better-view-{target}.tar.gz"
+        filename = f"llm-better-view-gateway-{target}.tar.gz"
         archive = self.assets / filename
-        content = payload if payload is not None else b'#!/bin/sh\necho "llm-better-view 0.2.0"\n'
+        content = payload if payload is not None else b'#!/bin/sh\necho "llm-better-view-gateway 0.2.2"\n'
         with tarfile.open(archive, "w:gz") as tar:
             info = tarfile.TarInfo(BIN)
             info.size = len(content)
@@ -75,24 +75,26 @@ cp "$FIXTURES/${url##*/}" "$out"
                 self.fixture(target)
                 self.run_script()
                 self.assertEqual(subprocess.check_output([self.dest, "--version"], text=True).strip(),
-                                 "llm-better-view 0.2.0")
+                                 "llm-better-view-gateway 0.2.2")
                 self.dest.unlink()
 
     @unittest.skipUnless(os.environ.get("LLMV_TEST_ARCHIVE"), "no native build supplied")
     def test_real_packaged_binary(self):
         archive = Path(os.environ["LLMV_TEST_ARCHIVE"]).resolve()
         version = os.environ["LLMV_TEST_VERSION"]
-        actual_tag = f"rust-service-v{version}"
+        actual_tag = f"llm-better-view-gateway-v{version}"
         self.env.update(OS=platform.system(), CPU=platform.machine())
         self.script = self.script.replace(TAG, actual_tag)
         curl = self.tools / "curl"
         curl.write_text(curl.read_text().replace(TAG, actual_tag))
+        with tarfile.open(archive, 'r:gz') as tar:
+            self.assertEqual(set(tar.getnames()), {BIN, 'README.md', 'README_CN.md', 'compose.yml', 'LICENSE'})
         shutil.copyfile(archive, self.assets / archive.name)
         (self.assets / "SHA256SUMS").write_text(
             f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n")
         self.run_script()
         installed = subprocess.check_output([self.dest, "--version"], text=True).strip()
-        self.assertEqual(installed, f"llm-better-view {version}")
+        self.assertEqual(installed, f"llm-better-view-gateway {version}")
 
     def test_missing_download_corrupt_archive_and_checksum_preserve_install(self):
         self.dest.parent.mkdir(parents=True)
@@ -109,7 +111,16 @@ cp "$FIXTURES/${url##*/}" "$out"
         self.fixture("linux-x86_64", b'#!/bin/sh\necho wrong-version\n')
         self.run_script(False)
         self.assertEqual(self.dest.read_text(), "old")
-        self.assertFalse(list(self.dest.parent.glob(".llm-better-view.*")))
+        self.assertFalse(list(self.dest.parent.glob(".llm-better-view-gateway.*")))
+
+    def test_install_does_not_replace_legacy_binary(self):
+        self.dest.parent.mkdir(parents=True)
+        legacy = self.dest.with_name("llm-better-view")
+        legacy.write_text("legacy")
+        self.fixture("linux-x86_64")
+        self.run_script()
+        self.assertTrue(self.dest.is_file())
+        self.assertEqual(legacy.read_text(), "legacy")
 
     def test_unsupported_platform_and_custom_destination(self):
         self.env.update(OS="Darwin", CPU="x86_64")

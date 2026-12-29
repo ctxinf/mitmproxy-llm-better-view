@@ -24,9 +24,9 @@ use std::{
 };
 
 #[derive(Parser, Debug)]
-#[command(version, about = "LLM Better View standalone reverse proxy")]
+#[command(version, about = "LLM Better View Gateway standalone reverse proxy")]
 struct Args {
-    /// SQLite database path (defaults to OS-specific user data directory).
+    /// SQLite database path (defaults to OS-specific user data directory; existing legacy data is reused).
     #[arg(long)]
     db: Option<PathBuf>,
     #[arg(long, default_value = "127.0.0.1")]
@@ -47,6 +47,24 @@ struct Args {
     upstream_ca: Option<PathBuf>,
 }
 
+// Keep an existing legacy database in place, including its WAL and SHM files.
+fn prefer_legacy_db(current: PathBuf, legacy: PathBuf) -> PathBuf {
+    // Fall back only when the new path is definitely absent. Do not silently
+    // choose a different database on permission/IO errors or invalid paths.
+    if matches!(current.try_exists(), Ok(false)) && !matches!(legacy.try_exists(), Ok(false)) {
+        legacy
+    } else {
+        current
+    }
+}
+
+fn db_in_user_data_dir(dir: PathBuf) -> PathBuf {
+    prefer_legacy_db(
+        dir.join("llm-better-view-gateway").join("flows.sqlite"),
+        dir.join("llm-better-view").join("flows.sqlite"),
+    )
+}
+
 fn default_db_path() -> PathBuf {
     #[cfg(target_os = "windows")]
     {
@@ -54,33 +72,30 @@ fn default_db_path() -> PathBuf {
             .or_else(|| std::env::var_os("APPDATA"))
             .filter(|s| !s.is_empty())
         {
-            return PathBuf::from(dir).join("llm-better-view").join("flows.sqlite");
+            return db_in_user_data_dir(PathBuf::from(dir));
         }
     }
     #[cfg(target_os = "macos")]
     {
         if let Some(home) = std::env::var_os("HOME").filter(|s| !s.is_empty()) {
-            return PathBuf::from(home)
-                .join("Library")
-                .join("Application Support")
-                .join("llm-better-view")
-                .join("flows.sqlite");
+            return db_in_user_data_dir(
+                PathBuf::from(home).join("Library").join("Application Support"),
+            );
         }
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|s| !s.is_empty()) {
-            return PathBuf::from(xdg).join("llm-better-view").join("flows.sqlite");
+            return db_in_user_data_dir(PathBuf::from(xdg));
         }
         if let Some(home) = std::env::var_os("HOME").filter(|s| !s.is_empty()) {
-            return PathBuf::from(home)
-                .join(".local")
-                .join("share")
-                .join("llm-better-view")
-                .join("flows.sqlite");
+            return db_in_user_data_dir(PathBuf::from(home).join(".local").join("share"));
         }
     }
-    PathBuf::from("llm-view.sqlite")
+    prefer_legacy_db(
+        PathBuf::from("llm-better-view-gateway.sqlite"),
+        PathBuf::from("llm-view.sqlite"),
+    )
 }
 fn sanitized_startup_args() -> Vec<String> {
     let mut out = Vec::new();
@@ -217,7 +232,7 @@ async fn main() -> Result<()> {
         .route("/", get(index))
         .route("/{*path}", get(asset))
         .with_state(app);
-    println!("LLM Better View listening on {listen}");
+    println!("LLM Better View Gateway listening on {listen}");
     println!("Database: {}", db_path.display());
     if needs_web_setup {
         println!(

@@ -1,4 +1,4 @@
-# LLM Better View Gateway
+# llm-better-view-gateway
 
 [English](README.md)
 
@@ -25,11 +25,11 @@
 **CLI**（Linux x64/ARM64、macOS ARM64）
 
 ```sh
-curl -fsSL https://github.com/ctxinf/mitmproxy-llm-better-view/releases/download/rust-service-v0.2.1/install.sh | bash
-~/.local/bin/llm-better-view
+curl -fsSL https://github.com/ctxinf/mitmproxy-llm-better-view/releases/download/llm-better-view-gateway-v0.2.2/install.sh | bash
+~/.local/bin/llm-better-view-gateway
 ```
 
-Windows x64：[下载 ZIP](https://github.com/ctxinf/mitmproxy-llm-better-view/releases/tag/rust-service-v0.2.1)。
+Windows x64：[下载 ZIP](https://github.com/ctxinf/mitmproxy-llm-better-view/releases/tag/llm-better-view-gateway-v0.2.2)。
 
 **Docker**
 
@@ -38,7 +38,7 @@ Windows x64：[下载 ZIP](https://github.com/ctxinf/mitmproxy-llm-better-view/r
 ```yaml
 services:
   gateway:
-    image: ghcr.io/ctxinf/mitmproxy-llm-better-view-service:latest
+    image: ghcr.io/ctxinf/llm-better-view-gateway:latest
     ports:
       - "127.0.0.1:9090:9090"
     volumes:

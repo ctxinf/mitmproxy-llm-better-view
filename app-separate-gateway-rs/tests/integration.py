@@ -78,14 +78,15 @@ def data(*args, status=200, **kwargs):
     return json.loads(body) if body else None
 
 @contextlib.contextmanager
-def server(tmp,db,port,extra=(),password=None,tls=False):
+def server(tmp,db,port,extra=(),password=None,tls=False,environment=None):
     # Run away from the checkout. Static files must be embedded.
     env=dict(os.environ)
     env.pop("LLMV_ADMIN_PASSWORD",None)
+    if environment is not None: env.update(environment)
     if password is not None: env["LLMV_ADMIN_PASSWORD"]=password
     log=Path(tmp)/f"server-{port}.log"
     with log.open("wb") as fp:
-        p=subprocess.Popen([BIN,"--db",str(db),"--listen","127.0.0.1","--port",str(port),*extra],cwd=tmp,env=env,stdout=fp,stderr=fp)
+        p=subprocess.Popen([BIN,*(["--db",str(db)] if db is not None else []),"--listen","127.0.0.1","--port",str(port),*extra],cwd=tmp,env=env,stdout=fp,stderr=fp)
         try:
             for _ in range(100):
                 if p.poll() is not None: raise AssertionError(log.read_text())
@@ -224,7 +225,58 @@ def main():
         finally:
             upstream.shutdown();upstream.server_close()
 
+def test_default_database():
+    """Renaming the executable/default directory must not lose existing data."""
+    with tempfile.TemporaryDirectory(prefix="llmv-db-path-") as tmp:
+        root=Path(tmp)
+        # Same known isolated locations on Linux, Windows and macOS.
+        env={"HOME":str(root), "XDG_DATA_HOME":str(root), "LOCALAPPDATA":str(root), "APPDATA":str(root)}
+        data_dir=root/"Library"/"Application Support" if sys.platform=="darwin" else root
+        legacy=data_dir/"llm-better-view"/"flows.sqlite"
+        current=data_dir/"llm-better-view-gateway"/"flows.sqlite"
+        explicit=root/"custom.sqlite"
+        route={"name":"legacy-data","upstream":"https://example.test","enabled":True}
+        port=free_port()
+        # Simulate a database initialized by the old binary at its old default path.
+        with server(tmp,legacy,port,extra=("--no-auth",),environment=env):
+            assert request(port,"/_admin/routes","PUT",route)[0]==204
+        with server(tmp,None,port,environment=env):
+            assert data(port,"/_admin/routes")==[route]
+            assert Path(data(port,"/_admin/info")["db_path"]).resolve()==legacy.resolve()
+        assert legacy.is_file() and not current.exists()
+        with server(tmp,explicit,port,extra=("--no-auth",),environment=env):
+            assert data(port,"/_admin/routes")==[]
+            assert Path(data(port,"/_admin/info")["db_path"]).resolve()==explicit.resolve()
+        # An existing new database takes precedence; never move/delete old data.
+        with server(tmp,current,port,extra=("--no-auth",),environment=env):
+            assert data(port,"/_admin/routes")==[]
+        with server(tmp,None,port,environment=env):
+            assert Path(data(port,"/_admin/info")["db_path"]).resolve()==current.resolve()
+            assert data(port,"/_admin/routes")==[]
+        assert legacy.is_file()
+    with tempfile.TemporaryDirectory(prefix="llmv-db-new-") as tmp:
+        root=Path(tmp)
+        env={"HOME":str(root), "XDG_DATA_HOME":str(root), "LOCALAPPDATA":str(root), "APPDATA":str(root)}
+        data_dir=root/"Library"/"Application Support" if sys.platform=="darwin" else root
+        with server(tmp,None,free_port(),extra=("--no-auth",),environment=env):
+            assert (data_dir/"llm-better-view-gateway"/"flows.sqlite").is_file()
+            assert not (data_dir/"llm-better-view"/"flows.sqlite").exists()
+    # Without a user-data environment, preserve existing legacy relative DB too.
+    with tempfile.TemporaryDirectory(prefix="llmv-db-fallback-") as tmp:
+        root=Path(tmp)
+        env={key:"" for key in ("HOME","XDG_DATA_HOME","LOCALAPPDATA","APPDATA")}
+        legacy=root/"llm-view.sqlite"
+        current=root/"llm-better-view-gateway.sqlite"
+        port=free_port()
+        with server(tmp,legacy,port,extra=("--no-auth",),environment=env):
+            assert request(port,"/_admin/routes","PUT",route)[0]==204
+        with server(tmp,None,port,environment=env):
+            assert data(port,"/_admin/routes")==[route]
+        assert legacy.is_file() and not current.exists()
+    print("PASS new default DB path, legacy reuse in-place, new path precedence and explicit --db")
+
 if __name__ == "__main__":
     main()
+    test_default_database()
     from relay_compat import run as verify_relays
     verify_relays(server, free_port, request, data)
