@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import {
   DEFAULT_SUMMARY_VISIBILITY,
+  defaultSummaryFieldEnabled,
+  sizeSummaryPart,
+  priceSummaryPart,
   SUMMARY_FIELD_DEFS,
   summaryPart,
   type SummaryFieldId,
@@ -16,12 +19,13 @@ type Props = {
 };
 
 // Positional order matching FlowInspector's summary bar:
-// model -> effort -> stream -> tokens -> request counts -> response counts/status -> sse -> api_key (right-aligned)
+// model -> effort -> stream -> tokens -> price -> request counts -> response counts/status -> sse -> size -> api_key (right-aligned)
 const INSPECTOR_FIELD_ORDER: SummaryFieldId[] = [
   "model",
   "effort",
   "stream",
   "tokens",
+  "price",
   "messages",
   "inputs",
   "contents",
@@ -34,10 +38,12 @@ const INSPECTOR_FIELD_ORDER: SummaryFieldId[] = [
   "status",
   "stop_reason",
   "sse_events",
+  "size",
   "api_key",
 ];
 
 const FIELD_MAP = new Map(SUMMARY_FIELD_DEFS.map((field) => [field.id, field]));
+const disabledFields = SUMMARY_FIELD_DEFS.filter(field => !defaultSummaryFieldEnabled(field.id));
 
 export function SummarySettings({ visibility, onChange }: Props) {
   const [open, setOpen] = useState(false);
@@ -49,8 +55,8 @@ export function SummarySettings({ visibility, onChange }: Props) {
           Inspector summary chips
           <InfoHint
             label="Inspector summary chips"
-            description="Choose which metadata chips (model, effort, stream flag, tokens with cache hit %, message/tool counts, finish status, SSE events, masked API key) appear in the flow inspector header bar."
-            defaultValue={`${SUMMARY_FIELD_DEFS.length - 3}/${SUMMARY_FIELD_DEFS.length} enabled (Choices, SSE events, API key off)`}
+            description="Choose which metadata chips (model, effort, stream flag, tokens with cache hit %, message/tool counts, finish status, SSE events, request/response body sizes, reported price, masked API key) appear in the flow inspector header bar."
+            defaultValue={`${SUMMARY_FIELD_DEFS.length - disabledFields.length}/${SUMMARY_FIELD_DEFS.length} fields enabled (${disabledFields.map(field => field.label).join(", ")} off)`}
           />
         </span>
         <span className="cf-kv-flat__value">
@@ -97,7 +103,11 @@ function SummaryDialog({ visibility, onChange, onClose }: Props & { onClose: () 
                   title: "Cache hit rate: 68%",
                   tone: "good",
                 })
-              : summaryPart(field.id, field.example)
+              : field.id === "size"
+                ? sizeSummaryPart(12698, 3277)
+                : field.id === "price"
+                  ? priceSummaryPart(0.001234)
+                  : summaryPart(field.id, field.example)
           }
         />
       </label>

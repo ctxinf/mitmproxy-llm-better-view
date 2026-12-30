@@ -19,7 +19,7 @@ DEFAULT_HINTS = {
     "Require admin password": "Enabled",
     "New admin password": "blank",
     "Upstream host icons": "No host overrides",
-    "Inspector summary chips": "fields enabled",
+    "Inspector summary chips": "14/19 fields enabled",
     "Top bar logo & title": "Enabled",
     "Floating message jump bar": "Enabled",
 }
@@ -27,7 +27,7 @@ STORAGE = """
 localStorage.setItem('llmv:v2:pollSeconds', '10');
 localStorage.setItem('llmv:showBrand', 'false');
 localStorage.setItem('llmv:showFloatNav', 'false');
-localStorage.setItem('llmv:v1:summaryVisibility', JSON.stringify({model: false}));
+localStorage.setItem('llmv:v3:summaryVisibility', JSON.stringify({model: false}));
 """
 
 
@@ -111,7 +111,7 @@ def run():
         expect(page.get_by_role("combobox", name="Live polling interval (seconds)")).to_have_value("10")
         expect(page.get_by_role("switch", name="Require admin password")).to_have_attribute("aria-checked", "false")
         expect(page.get_by_role("switch", name="Show top bar logo and title")).to_have_attribute("aria-checked", "false")
-        expect(page.get_by_role("button", name="Configure (15/16) ›")).to_be_visible()
+        expect(page.get_by_role("button", name="Configure (13/19) ›")).to_be_visible()
         expect(page.get_by_role("button", name="Configure (1) ›")).to_be_visible()
         expect(page.locator(".cf-info-hint")).to_have_count(len(DEFAULT_HINTS))
 

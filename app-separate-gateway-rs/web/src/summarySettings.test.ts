@@ -4,16 +4,18 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { extractEffort, extractSummary } from "./components/FlowInspector";
 import { SummaryChip } from "./components/SummaryChip";
-import { DEFAULT_SUMMARY_VISIBILITY, SUMMARY_FIELD_DEFS, normalizeSummaryVisibility, summaryPart, visibleSummaryParts } from "./summarySettings";
+import { DEFAULT_SUMMARY_VISIBILITY, SUMMARY_FIELD_DEFS, normalizeSummaryVisibility, summaryPart, sizeSummaryPart, priceSummaryPart, visibleSummaryParts } from "./summarySettings";
 
-test("summary preferences preserve old explicit false and default new fields enabled except choices, sse_events, and api_key", () => {
-  assert.equal(Object.keys(DEFAULT_SUMMARY_VISIBILITY).length, 17);
+test("summary preferences preserve old explicit false and default new fields enabled except opt-in fields", () => {
+  assert.equal(Object.keys(DEFAULT_SUMMARY_VISIBILITY).length, 19);
   assert.equal(DEFAULT_SUMMARY_VISIBILITY.api_key, false);
   assert.equal(DEFAULT_SUMMARY_VISIBILITY.choices, false);
   assert.equal(DEFAULT_SUMMARY_VISIBILITY.sse_events, false);
+  assert.equal(DEFAULT_SUMMARY_VISIBILITY.size, false);
+  assert.equal(DEFAULT_SUMMARY_VISIBILITY.price, false);
   assert.ok(
     SUMMARY_FIELD_DEFS
-      .filter((f) => !["api_key", "choices", "sse_events"].includes(f.id))
+      .filter((f) => !["api_key", "choices", "sse_events", "size", "price"].includes(f.id))
       .every((f) => DEFAULT_SUMMARY_VISIBILITY[f.id] === true),
   );
   assert.deepEqual(normalizeSummaryVisibility(null), DEFAULT_SUMMARY_VISIBILITY);
@@ -25,6 +27,10 @@ test("summary preferences preserve old explicit false and default new fields ena
   assert.equal(updated.api_key, false);
   assert.equal(updated.choices, false);
   assert.equal(updated.sse_events, false);
+  assert.equal(updated.size, false);
+  assert.equal(updated.price, false);
+  assert.equal(normalizeSummaryVisibility({size: true, price: true}).price, true);
+  assert.equal(normalizeSummaryVisibility({size: true, price: true}).size, true);
   assert.equal(Object.hasOwn(updated, "unknown"), false);
 });
 
@@ -47,6 +53,8 @@ test("every protocol summary has unique stable IDs matching all configurable chi
       parts.filter(p => !["api_key", "choices", "sse_events"].includes(p.id)).map(p => p.id),
     );
   }
+  union.add(sizeSummaryPart(100, 200).id);
+  union.add(priceSummaryPart(0.001234).id);
   assert.deepEqual([...union].sort(), SUMMARY_FIELD_DEFS.map(f => f.id).sort());
   // Cache hit percentages
   assert.equal(fixtures[0].resParts.find(p => p.id === "tokens")?.sub?.text, "(50%)");
@@ -75,4 +83,25 @@ test("same chip renderer preserves model and masked-key styles", () => {
   assert.match(key, /cf-summary-field cf-summary-key/);
   assert.match(key, /title="Masked API key"/);
   assert.match(count, /cf-summary-field__value cf-tabular/);
+});
+
+test("size shows real captured byte counts and price preserves zero and small charges", () => {
+  const size = sizeSummaryPart(12698, 3277);
+  assert.equal(size.value, "↑ 12.4 KiB  ↓ 3.2 KiB");
+  assert.match(size.title!, /Request body: .* bytes · Response body: .* bytes/);
+  assert.equal(sizeSummaryPart(0, 0).value, "↑ 0 B  ↓ 0 B");
+  assert.equal(sizeSummaryPart(1048576, 900).value, "↑ 1.00 MiB  ↓ 900 B");
+  const price = priceSummaryPart(0.001234);
+  assert.equal(price.value, "$0.001234");
+  assert.equal(priceSummaryPart(0).value, "$0.00");
+  assert.equal(priceSummaryPart(0.000000001).value, "<$0.00000001");
+  const parts = [size, price];
+  assert.deepEqual(visibleSummaryParts(parts, DEFAULT_SUMMARY_VISIBILITY), []);
+  assert.deepEqual(visibleSummaryParts(parts, normalizeSummaryVisibility({ size: true })), [size]);
+  assert.deepEqual(visibleSummaryParts(parts, normalizeSummaryVisibility({ price: true })), [price]);
+  assert.deepEqual(visibleSummaryParts(parts, normalizeSummaryVisibility({ size: true, price: true })), parts);
+  const markup = renderToStaticMarkup(createElement(SummaryChip, { part: size }));
+  assert.match(markup, /data-summary-field="size"/);
+  assert.match(markup, /Request body:/);
+  assert.match(markup, /↑ 12.4 KiB  ↓ 3.2 KiB/);
 });

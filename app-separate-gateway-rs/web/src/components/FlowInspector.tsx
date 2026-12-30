@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatDateTime } from "../grouping";
-import { parseContent } from "../protocol";
+import { parseContent, extractReportedPrice } from "../protocol";
 import type { Detail, Route, Standard } from "../types";
 import { labels } from "../types";
 import { buildRouteMapping, flowStatusClass } from "./FlowListPane";
@@ -11,15 +11,9 @@ import { ProviderIcon } from "./ProviderIcon";
 import type { HostIcons } from "../hostIcons";
 import { LlmVisualizer } from "./llm/LlmVisualizer";
 import { SummaryChip } from "./SummaryChip";
-import { DEFAULT_SUMMARY_VISIBILITY, summaryPart, visibleSummaryParts, type SummaryPart, type SummaryVisibility } from "../summarySettings";
+import { DEFAULT_SUMMARY_VISIBILITY, summaryPart, sizeSummaryPart, priceSummaryPart, visibleSummaryParts, type SummaryPart, type SummaryVisibility } from "../summarySettings";
 
 import { flowHref, type HttpSubTab, type InspectorTab } from "../navigation";
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
-}
 
 function asRecord(v: unknown): Record<string, unknown> | null {
   return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
@@ -322,11 +316,20 @@ export function FlowInspector({
     (activeTab === "request" && flow.req_truncated) ||
     (activeTab === "response" && flow.res_truncated);
 
+  const reportedPrice = useMemo(
+    () => summaryVisibility.price
+      ? extractReportedPrice(effectiveStandard, parsedRes.data, isResSse ? flow.response_body : undefined)
+      : undefined,
+    [summaryVisibility.price, effectiveStandard, parsedRes.data, isResSse, flow.response_body],
+  );
+
   const orderedSummaryParts = useMemo(() => {
     const raw: SummaryPart[] = [
       ...(summary.model ? [summaryPart("model", summary.model)] : []),
       ...summary.reqParts,
       ...summary.resParts,
+      sizeSummaryPart(flow.req_bytes, flow.res_bytes),
+      ...(reportedPrice !== undefined ? [priceSummaryPart(reportedPrice)] : []),
       ...(flow.key_mask ? [summaryPart("api_key", flow.key_mask)] : []),
     ];
     const rank: Record<string, number> = {
@@ -334,6 +337,7 @@ export function FlowInspector({
       effort: 2,
       stream: 3,
       tokens: 4,
+      price: 4.5,
       messages: 5,
       inputs: 5,
       contents: 5,
@@ -346,10 +350,11 @@ export function FlowInspector({
       status: 8,
       stop_reason: 8,
       sse_events: 9,
-      api_key: 10,
+      size: 10,
+      api_key: 11,
     };
     return [...raw].sort((a, b) => (rank[a.id] ?? 99) - (rank[b.id] ?? 99));
-  }, [summary, flow.key_mask]);
+  }, [summary, flow.key_mask, flow.req_bytes, flow.res_bytes, reportedPrice]);
 
   return (
     <section className="cf-inspector">

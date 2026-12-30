@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseContent } from "./protocol";
+import { extractReportedPrice, parseContent } from "./protocol";
 test("OpenAI Chat SSE aggregates choices", () => {
   const text =
     "data: " +
@@ -205,4 +205,31 @@ test("Responses output-item done replaces earlier parts even with empty content"
     ['output_item.done',{output_index:0,item:{id:'m',type:'message',role:'assistant',status:'completed',content:[]}}],
   );
   assert.deepEqual(result.response.output[0].content,[]);
+});
+
+test("only explicit nonnegative finite provider usage cost is displayed", () => {
+  assert.equal(extractReportedPrice("openai", { usage: { cost: 0.001234 } }), 0.001234);
+  assert.equal(extractReportedPrice("openai", { usage: { cost: 0 } }), 0);
+  assert.equal(extractReportedPrice("openai-response", { response: { usage: { cost: 0.037 } } }), 0.037);
+  assert.equal(extractReportedPrice("claude", { usage: { cost: 0.025 } }), 0.025);
+  assert.equal(extractReportedPrice("gemini", { response: { usageMetadata: { cost: 0.002 } } }), 0.002);
+  for (const bad of [undefined, null, NaN, Infinity, -0.01, "0.01", {}]) {
+    assert.equal(extractReportedPrice("openai", { usage: { cost: bad } }), undefined);
+  }
+  assert.equal(extractReportedPrice("openai", { usage: { total_tokens: 500, cost_details: { upstream_inference_cost: 3 } } }), undefined);
+  assert.equal(extractReportedPrice("openai", { choices: [{ message: { content: { usage: { cost: 20 } } } }] }), undefined);
+  assert.equal(extractReportedPrice("other", { usage: { cost: 3 } }), undefined);
+});
+
+test("SSE uses the last explicit reported price, not first usage or summed charges", () => {
+  const event = (payload: object) => `data: ${JSON.stringify(payload)}\r\n\r\n`;
+  const raw = event({ usage: { cost: 0.001 } })
+    + event({ usage: { total_tokens: 42, cost: 0.0023 } })
+    + event({ usage: null })
+    + "data: [DONE]\r\n\r\n";
+  assert.equal(extractReportedPrice("openai", { usage: { cost: 0.001 } }, raw), 0.0023);
+  assert.equal(extractReportedPrice("openai", null, event({ usage: { total_tokens: 42 } })), undefined);
+  assert.equal(extractReportedPrice("openai-response", null, "event: response.completed\ndata: {\ndata: \"response\": {\"usage\": {\"cost\": 0}}}\n\n"), 0);
+  assert.equal(extractReportedPrice("claude", { usage: { input_tokens: 20 } }, event({ type: "message_delta", usage: { cost: 0.00021 } })), 0.00021);
+  assert.equal(extractReportedPrice("gemini", null, event({ response: { usageMetadata: { cost: 0.003 } } })), 0.003);
 });

@@ -1,10 +1,15 @@
-"""Test request summary settings against actual embedded UI and a local mock upstream."""
+"""Test summary settings against a real gateway and local synthetic upstream.
+
+Default: test embedded UI. With SUMMARY_WEB_DIST set, serve the rebuilt UI
+instead while retaining the real gateway's admin API and captured flows.
+"""
 import os
 import json
 from pathlib import Path
 import http.server
 import threading
 import tempfile
+from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright, expect
 import integration as i
 
@@ -15,7 +20,7 @@ class ResponsesMock(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        assert payload["model"] == "z-ai/glm-5.3-flash"
+        assert payload["model"] in ("z-ai/glm-5.3-flash", "missing-price", "zero-price")
         complete = {
             "id": "resp_summary_fixture",
             "object": "response",
@@ -29,6 +34,8 @@ class ResponsesMock(http.server.BaseHTTPRequestHandler):
             ],
             "usage": {"total_tokens": 3762, "input_tokens": 3700, "output_tokens": 62},
         }
+        if payload["model"] != "missing-price":
+            complete["usage"]["cost"] = 0 if payload["model"] == "zero-price" else 0.001234
         events = [
             {"type": "response.created", "response": {**complete, "output": [], "status": "in_progress"}},
             *[{"type": "response.in_progress", "response": {"id":complete["id"], "status": "in_progress"}} for _ in range(77)],
@@ -57,81 +64,146 @@ with tempfile.TemporaryDirectory(prefix="gateway-summary-browser-") as tmp:
                 "input": [{"role":"user", "content":"fixture"}] * 11,
                 "tools": [{"type":"function", "name":f"tool_{n}", "parameters":{"type":"object"}} for n in range(6)],
             }
-            assert i.request(port, "/proxy/summary/v1/responses", "POST", payload,
-                             headers={"Authorization": "Bearer sk-or-fixture18"})[0] == 200
-            flow = i.data(port, "/_admin/flows")["items"][0]
-            flow_url = origin + "/flows/" + flow["id"] + "/request"
+            def capture(model):
+                assert i.request(port, "/proxy/summary/v1/responses", "POST", {**payload, "model": model},
+                                 headers={"Authorization": "Bearer sk-or-fixture18"})[0] == 200
+                flow = next(item for item in i.data(port, "/_admin/flows")["items"] if item["model"] == model)
+                return flow, origin + "/flows/" + flow["id"] + "/request"
+
+            flow, flow_url = capture(payload["model"])
+            _, missing_url = capture("missing-price")
+            _, zero_url = capture("zero-price")
             expected = {
                 "model": "z-ai/glm-5.3-flash", "inputs": "11", "tools": "6", "stream": "true",
-                "outputs": "2", "tokens": "3,762", "status": "completed", "sse_events": "79",
-                "api_key": "sk-or**18",
+                "outputs": "2", "tokens": "3,762", "status": "completed",
             }
+            off_by_default = ("API key", "Choices", "SSE events", "Size", "Price")
+
+            def format_bytes(n):
+                if n < 1024:
+                    return f"{n} B"
+                if n < 1024 * 1024:
+                    return f"{n / 1024:.1f} KiB"
+                return f"{n / (1024 * 1024):.2f} MiB"
+
             with sync_playwright() as p:
                 browser = p.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"),
                                             args=["--no-sandbox", "--disable-dev-shm-usage"])
                 page = browser.new_page(locale="en-US", viewport={"width":1280,"height":900})
+                if dist_path := os.getenv("SUMMARY_WEB_DIST"):
+                    dist = Path(dist_path).resolve()
+                    def serve_new_ui(route):
+                        path = urlparse(route.request.url).path
+                        if path.startswith("/_admin/"):
+                            return route.continue_()
+                        file = dist / path.lstrip("/")
+                        route.fulfill(path=file if file.is_file() else dist / "index.html")
+                    page.route(origin + "/**", serve_new_ui)
+
                 errors = []
                 page.on("pageerror", lambda error: errors.append(str(error)))
-                page.goto(flow_url)
                 summary = page.locator(".cf-inspector__summary")
-                expect(summary.locator(".cf-summary-field")).to_have_count(9)
-                for field, value in expected.items():
-                    expect(summary.locator(f'[data-summary-field="{field}"] .cf-summary-field__value')).to_have_text(value)
-
-                page.goto(origin + "/settings")
+                def chip(field):
+                    return summary.locator(f'[data-summary-field="{field}"]')
+                def value(field):
+                    return chip(field).locator(".cf-summary-field__value")
                 row = page.locator(".cf-kv-flat__row").filter(
                     has=page.get_by_role("button", name="Default value for Inspector summary chips"))
-                button = row.get_by_role("button", name="Configure (16/16) ›")
-                button.click()
                 dialog = page.get_by_role("dialog", name="Inspector summary chips")
-                expect(dialog).to_be_visible()
-                expect(dialog.get_by_role("checkbox")).to_have_count(16)
-                assert all(box.is_checked() for box in dialog.get_by_role("checkbox").all())
-                for field,value in expected.items():
-                    expect(dialog.locator(f'[data-summary-field="{field}"] .cf-summary-field__value')).to_have_text(value)
+                def open_settings(count):
+                    page.goto(origin + "/settings")
+                    row.get_by_role("button", name=f"Configure ({count}/19) ›").click()
+                    expect(dialog).to_be_visible()
+                def box(label):
+                    return dialog.get_by_role("checkbox", name=label, exact=True)
+                def toggle(label):
+                    box(label).focus()
+                    page.keyboard.press("Space")
+                def check_defaults():
+                    expect(dialog.get_by_role("checkbox")).to_have_count(19)
+                    for checkbox in dialog.get_by_role("checkbox").all():
+                        assert checkbox.is_checked() == (checkbox.get_attribute("aria-label") not in off_by_default)
+
+                # Fresh install and partial settings have both new fields off.
+                page.goto(flow_url)
+                expect(summary.locator(".cf-summary-field")).to_have_count(7)
+                for field, text in expected.items():
+                    expect(value(field)).to_have_text(text)
+                for field in ("size", "price", "sse_events", "api_key"):
+                    expect(chip(field)).to_have_count(0)
+
+                open_settings(14)
+                check_defaults()
+                expect(dialog.locator('[data-summary-field="size"] .cf-summary-field__value')).to_have_text("↑ 12.4 KiB ↓ 3.2 KiB")
+                expect(dialog.locator('[data-summary-field="price"] .cf-summary-field__value')).to_have_text("$0.001234")
                 if os.getenv("SUMMARY_SCREENSHOT"):
                     page.screenshot(path=os.environ["SUMMARY_SCREENSHOT"])
-                for label in ("Model", "Inputs", "Tokens", "API key"):
-                    dialog.get_by_role("checkbox", name=label, exact=True).uncheck()
-                page.keyboard.press("Escape")
-                expect(dialog).not_to_be_visible()
-                expect(row.get_by_role("button", name="Configure (12/16) ›")).to_be_visible()
+                toggle("Size")
+                toggle("Price")
+                expect(box("Size")).to_be_checked()
+                expect(box("Price")).to_be_checked()
+                dialog.get_by_role("button", name="Done", exact=True).click()
+                expect(row.get_by_role("button", name="Configure (16/19) ›")).to_be_visible()
 
-                page.goto(flow_url)
-                expect(summary.locator(".cf-summary-field")).to_have_count(5)
-                for field in ("model","inputs","tokens","api_key"):
-                    expect(summary.locator(f'[data-summary-field="{field}"]')).to_have_count(0)
-                for field in ("tools","stream","outputs","status","sse_events"):
-                    expect(summary.locator(f'[data-summary-field="{field}"]')).to_be_visible()
-                page.reload()
-                expect(summary.locator(".cf-summary-field")).to_have_count(5)
-
-                # Old/partial preferences must disable only the saved field.
-                page.evaluate("localStorage.setItem('llmv:v1:summaryVisibility', JSON.stringify({model:false}))")
-                page.reload()
-                expect(summary.locator(".cf-summary-field")).to_have_count(8)
-                expect(summary.locator('[data-summary-field="model"]')).to_have_count(0)
-                page.goto(origin + "/settings")
-                row.get_by_role("button", name="Configure (15/16) ›").click()
-                expect(dialog.get_by_role("checkbox",name="Model",exact=True)).not_to_be_checked()
-                dialog.get_by_role("button",name="Reset",exact=True).click()
-                assert all(box.is_checked() for box in dialog.get_by_role("checkbox").all())
-                dialog.get_by_role("button",name="Done",exact=True).click()
                 page.goto(flow_url)
                 expect(summary.locator(".cf-summary-field")).to_have_count(9)
+                expect(value("size")).to_have_text(f"↑ {format_bytes(flow['req_bytes'])} ↓ {format_bytes(flow['res_bytes'])}")
+                expect(value("price")).to_have_text("$0.001234")
+                expect(value("size")).to_have_attribute("title", f"Request body: {flow['req_bytes']:,} bytes · Response body: {flow['res_bytes']:,} bytes")
+                page.reload()
+                expect(value("price")).to_have_text("$0.001234")
+                expect(chip("size")).to_be_visible()
+
+                # Missing cost doesn't render, but an actual zero is valid.
+                page.goto(missing_url)
+                expect(chip("size")).to_be_visible()
+                expect(chip("price")).to_have_count(0)
+                page.goto(zero_url)
+                expect(value("price")).to_have_text("$0.00")
+                page.goto(flow_url)
+                if os.getenv("SUMMARY_INSPECTOR_SCREENSHOT"):
+                    expect(value("price")).to_have_text("$0.001234")
+                    page.screenshot(path=os.environ["SUMMARY_INSPECTOR_SCREENSHOT"])
+
+                open_settings(16)
+                toggle("Size")
+                dialog.get_by_role("button", name="Done", exact=True).click()
+                page.goto(flow_url)
+                expect(chip("size")).to_have_count(0)
+                expect(value("price")).to_have_text("$0.001234")
+                open_settings(15)
+                toggle("Price")
+                toggle("Size")
+                dialog.get_by_role("button", name="Done", exact=True).click()
+                page.goto(flow_url)
+                expect(chip("size")).to_be_visible()
+                expect(chip("price")).to_have_count(0)
+
+                # Stored settings missing the new fields must not turn them on.
+                page.evaluate("localStorage.setItem('llmv:v3:summaryVisibility', JSON.stringify({model:false}))")
+                page.reload()
+                expect(chip("model")).to_have_count(0)
+                for field in ("size", "price"):
+                    expect(chip(field)).to_have_count(0)
+                open_settings(13)
+                dialog.get_by_role("button", name="Reset", exact=True).click()
+                check_defaults()
+                dialog.get_by_role("button", name="Done", exact=True).click()
+                page.goto(flow_url)
+                expect(summary.locator(".cf-summary-field")).to_have_count(7)
+
                 page.set_viewport_size({"width":390,"height":844})
-                page.goto(origin+"/settings")
-                row.get_by_role("button",name="Configure (16/16) ›").click()
-                expect(dialog).to_be_visible()
+                open_settings(14)
                 assert dialog.bounding_box()["width"] <= 390
-                dialog.get_by_role("checkbox",name="API key",exact=True).focus()
-                page.keyboard.press("Space")
-                expect(dialog.get_by_role("checkbox",name="API key",exact=True)).not_to_be_checked()
-                page.keyboard.press("Escape")
-                expect(dialog).not_to_be_visible()
+                toggle("Size")
+                toggle("Price")
+                dialog.get_by_role("button", name="Done", exact=True).click()
+                page.goto(flow_url)
+                expect(chip("size")).to_be_visible()
+                expect(value("price")).to_have_text("$0.001234")
                 assert not errors, errors
                 browser.close()
-                print("PASS summary settings: actual inspector/preview, 16 fields, hide/reset/persistence, old storage, keyboard/mobile")
+                print("PASS summary settings: 19 fields, actual captured size and SSE cost, missing/zero, persistence, reset, and mobile")
     finally:
         upstream.shutdown()
         upstream.server_close()

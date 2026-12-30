@@ -12,7 +12,7 @@ export function SummaryChip({ part }: { part: SummaryPart }) {
       <span className="cf-summary-field__label">{part.label}</span>
       <span
         className={`cf-summary-field__value ${isKey || part.id === "model" ? "cf-mono" : "cf-tabular"}`}
-        title={isKey ? undefined : String(part.value)}
+        title={isKey ? undefined : part.title ?? String(part.value)}
       >
         {part.value}
         {part.sub && (
