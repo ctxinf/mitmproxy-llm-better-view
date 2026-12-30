@@ -17,7 +17,7 @@
 > [README](./app-separate-gateway-rs/README.md)
 >
 > ```bash
-> curl -fsSL https://github.com/ctxinf/mitmproxy-llm-better-view/releases/download/llm-better-view-gateway-v0.4.4/install.sh | bash
+> curl -fsSL https://github.com/ctxinf/mitmproxy-llm-better-view/releases/download/llm-better-view-gateway-v0.4.5/install.sh | bash
 > ```
 >
 > ![Standalone gateway inspecting example LLM traffic](./docs/gateway-preview.png)

@@ -11,11 +11,11 @@
 **CLI**（Linux x64/ARM64、macOS ARM64）
 
 ```sh
-curl -fsSL https://github.com/ctxinf/mitmproxy-llm-better-view/releases/download/llm-better-view-gateway-v0.4.4/install.sh | bash
+curl -fsSL https://github.com/ctxinf/mitmproxy-llm-better-view/releases/download/llm-better-view-gateway-v0.4.5/install.sh | bash
 ~/.local/bin/llm-better-view-gateway
 ```
 
-Windows x64：[下载 ZIP](https://github.com/ctxinf/mitmproxy-llm-better-view/releases/tag/llm-better-view-gateway-v0.4.4)。
+Windows x64：[下载 ZIP](https://github.com/ctxinf/mitmproxy-llm-better-view/releases/tag/llm-better-view-gateway-v0.4.5)。
 
 **Docker**
 
