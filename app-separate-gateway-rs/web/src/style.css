@@ -1948,13 +1948,17 @@ select:focus-visible {
 }
 
 .cf-list-footer {
-  padding: 5px 8px;
+  padding: 5px 4px;
   border-top: 1px solid var(--cf-border);
   background: var(--cf-surface-subtle);
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
   gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  white-space: nowrap;
   font-size: 11.5px;
   color: var(--cf-text-muted);
   flex-shrink: 0;
@@ -1962,13 +1966,15 @@ select:focus-visible {
 
 .cf-list-footer__summary {
   display: flex;
+  flex: 1 0 auto;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 4px;
 }
 
 .cf-page-size {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 4px;
 }
@@ -1979,10 +1985,10 @@ select:focus-visible {
 
 .cf-pager {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
+  flex: none;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
 }
 
 .cf-page-number {
@@ -1990,9 +1996,9 @@ select:focus-visible {
   border-radius: var(--cf-radius-sm);
   background: transparent;
   color: var(--cf-text-secondary);
-  min-width: 23px;
+  min-width: 18px;
   min-height: 22px;
-  padding: 1px 3px;
+  padding: 1px 2px;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
@@ -2009,7 +2015,7 @@ select:focus-visible {
 }
 
 .cf-page-gap {
-  padding: 0 2px;
+  padding: 0;
 }
 
 /* ==========================================================================
