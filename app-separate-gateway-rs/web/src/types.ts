@@ -1,8 +1,11 @@
 export type Standard =
   | "openai"
   | "openai-response"
+  | "openai-embedding"
   | "claude"
   | "gemini"
+  | "rerank"
+  | "systemone"
   | "other";
 
 export type StandardFilter = Standard | "openai-family" | "";
@@ -132,7 +135,10 @@ export interface SystemInfo {
 export const labels: Record<Standard, string> = {
   openai: "OpenAI Chat",
   "openai-response": "OpenAI Responses",
+  "openai-embedding": "OpenAI Embeddings",
   claude: "Claude",
   gemini: "Gemini",
+  rerank: "Rerank",
+  systemone: "SystemOne Decision",
   other: "Other HTTP",
 };

@@ -19,6 +19,7 @@ import { formatAdaptiveTimestamp, formatDateTime, relativeTime } from "../groupi
 import { useLocalStorageState } from "../hooks";
 import { ClientBadge } from "./ClientBadge";
 import { ProviderIcon } from "./ProviderIcon";
+import { getItemCountField } from "./llm/registry";
 import type { HostIcons } from "../hostIcons";
 import { RoleBadge } from "./llm/shared/RoleBadge";
 import { applyMultiSelectClick, pruneSelection } from "../multiSelect";
@@ -610,7 +611,7 @@ export function FlowListPane({
       case "message_count": {
         const count = flow.message_count;
         if (count == null) return null;
-        const source = flow.standard === "gemini" ? "contents" : flow.standard === "openai-response" ? "input" : "messages";
+        const source = getItemCountField(flow.standard);
         const title = `Message count: ${count} ${count === 1 ? "item" : "items"} in request.${source}${source === "input" ? " (single string = 1)" : ""}; not conversation turns`;
         return (
           <span key="message_count" className="cf-client-badge cf-flow-row__message-count" title={title} aria-label={title}>
@@ -1013,11 +1014,20 @@ export function FlowListPane({
               <option value="openai-response">
                 └ Responses API ({countOf("openai-response")})
               </option>
+              <option value="openai-embedding">
+                {labels["openai-embedding"]} ({countOf("openai-embedding")})
+              </option>
               <option value="claude">
                 {labels.claude} ({countOf("claude")})
               </option>
               <option value="gemini">
                 {labels.gemini} ({countOf("gemini")})
+              </option>
+              <option value="rerank">
+                {labels.rerank} ({countOf("rerank")})
+              </option>
+              <option value="systemone">
+                {labels.systemone} ({countOf("systemone")})
               </option>
               <option value="other">
                 {labels.other} ({countOf("other")})

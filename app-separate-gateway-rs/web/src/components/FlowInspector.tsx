@@ -10,6 +10,7 @@ import { HttpDevToolsView } from "./HttpDevToolsView";
 import { ProviderIcon } from "./ProviderIcon";
 import type { HostIcons } from "../hostIcons";
 import { LlmVisualizer } from "./llm/LlmVisualizer";
+import { PROTOCOL_OPTION_GROUPS, safeExtractProtocolSummary } from "./llm/registry";
 import { SummaryChip } from "./SummaryChip";
 import { DEFAULT_SUMMARY_VISIBILITY, summaryPart, sizeSummaryPart, priceSummaryPart, visibleSummaryParts, type SummaryPart, type SummaryVisibility } from "../summarySettings";
 
@@ -53,18 +54,6 @@ export function extractEffort(req: Record<string, unknown> | null): string {
   return "";
 }
 
-function tokenSummaryPart(total: number, cached: number, inputTotal: number): SummaryPart {
-  if (cached > 0 && inputTotal > 0) {
-    const pct = Math.min(100, Math.round((cached / inputTotal) * 100));
-    return summaryPart("tokens", total.toLocaleString(), {
-      text: `(${pct}%)`,
-      title: `Cache hit rate: ${pct}%`,
-      tone: "good",
-    });
-  }
-  return summaryPart("tokens", total.toLocaleString());
-}
-
 export function extractSummary(
   standard: Standard,
   reqData: unknown,
@@ -83,134 +72,18 @@ export function extractSummary(
     fallbackModel;
   const effort = extractEffort(req);
 
-  const reqParts: SummaryPart[] = [];
-  const resParts: SummaryPart[] = [];
-
-  if (effort) reqParts.push(summaryPart("effort", effort));
-
-  if (standard === "openai") {
-    if (req) {
-      const msgs = Array.isArray(req.messages) ? req.messages.length : 0;
-      const tools = Array.isArray(req.tools) ? req.tools.length : 0;
-      reqParts.push(summaryPart("messages", msgs));
-      if (tools > 0) reqParts.push(summaryPart("tools", tools));
-      reqParts.push(summaryPart("stream", req.stream ? "true" : "false"));
-    }
-    if (res) {
-      const choices = Array.isArray(res.choices) ? res.choices : [];
-      const usage = asRecord(res.usage);
-      const tokens = asNum(usage?.total_tokens);
-      const promptDetails = asRecord(usage?.prompt_tokens_details);
-      const cached =
-        asNum(promptDetails?.cached_tokens) ||
-        asNum(usage?.cached_tokens) ||
-        asNum(usage?.prompt_cache_hit_tokens);
-      const promptTokens = asNum(usage?.prompt_tokens);
-      const finish = [
-        ...new Set(
-          choices
-            .map((c) => (c as Record<string, unknown>)?.finish_reason)
-            .filter((x): x is string => typeof x === "string" && x.length > 0),
-        ),
-      ].join(", ");
-      resParts.push(summaryPart("choices", choices.length));
-      if (tokens > 0) {
-        resParts.push(tokenSummaryPart(tokens, cached, promptTokens));
-      }
-      if (finish) resParts.push(summaryPart("finish", finish));
-      if (eventCount > 0) resParts.push(summaryPart("sse_events", eventCount));
-    }
-  } else if (standard === "openai-response") {
-    if (req) {
-      const input = req.input;
-      const count = Array.isArray(input) ? input.length : input ? 1 : 0;
-      const tools = Array.isArray(req.tools) ? req.tools.length : 0;
-      reqParts.push(summaryPart("inputs", count));
-      if (tools > 0) reqParts.push(summaryPart("tools", tools));
-      reqParts.push(summaryPart("stream", req.stream ? "true" : "false"));
-    }
-    if (res) {
-      const target = asRecord(res.response) ?? res;
-      const output = Array.isArray(target.output) ? target.output.length : 0;
-      const usage = asRecord(target.usage);
-      const tokens = asNum(usage?.total_tokens);
-      const inputDetails = asRecord(usage?.input_tokens_details) ?? asRecord(usage?.prompt_tokens_details);
-      const cached = asNum(inputDetails?.cached_tokens) || asNum(usage?.cached_tokens);
-      const inputTokens = asNum(usage?.input_tokens) || asNum(usage?.prompt_tokens);
-      const status = typeof target.status === "string" ? target.status : "";
-      if (output > 0) resParts.push(summaryPart("outputs", output));
-      if (tokens > 0) {
-        resParts.push(tokenSummaryPart(tokens, cached, inputTokens));
-      }
-      if (status) resParts.push(summaryPart("status", status));
-      if (eventCount > 0) resParts.push(summaryPart("sse_events", eventCount));
-    }
-  } else if (standard === "claude") {
-    if (req) {
-      const msgs = Array.isArray(req.messages) ? req.messages.length : 0;
-      const tools = Array.isArray(req.tools) ? req.tools.length : 0;
-      reqParts.push(summaryPart("messages", msgs));
-      if (tools > 0) reqParts.push(summaryPart("tools", tools));
-      reqParts.push(summaryPart("stream", req.stream ? "true" : "false"));
-    }
-    if (res) {
-      const content = Array.isArray(res.content) ? res.content.length : 0;
-      const usage = asRecord(res.usage);
-      const inputTokens = asNum(usage?.input_tokens);
-      const cacheRead = asNum(usage?.cache_read_input_tokens);
-      const cacheCreate = asNum(usage?.cache_creation_input_tokens);
-      const outputTokens = asNum(usage?.output_tokens);
-      const totalInput = inputTokens + cacheRead + cacheCreate;
-      const total = totalInput + outputTokens;
-      const stop = typeof res.stop_reason === "string" ? res.stop_reason : "";
-      if (content > 0) resParts.push(summaryPart("blocks", content));
-      if (total > 0) {
-        resParts.push(tokenSummaryPart(total, cacheRead, totalInput));
-      }
-      if (stop) resParts.push(summaryPart("stop_reason", stop));
-      if (eventCount > 0) resParts.push(summaryPart("sse_events", eventCount));
-    }
-  } else if (standard === "gemini") {
-    if (req) {
-      const inner = asRecord(req.request) ?? req;
-      const contents = Array.isArray(inner.contents) ? inner.contents.length : 0;
-      const tools = Array.isArray(inner.tools) ? inner.tools.length : 0;
-      reqParts.push(summaryPart("contents", contents));
-      if (tools > 0) reqParts.push(summaryPart("tools", tools));
-    }
-    if (res) {
-      const inner = asRecord(res.response) ?? res;
-      const candidates = Array.isArray(inner.candidates) ? inner.candidates : [];
-      const usage = asRecord(inner.usageMetadata);
-      const total = asNum(usage?.totalTokenCount);
-      const cached = asNum(usage?.cachedContentTokenCount);
-      const promptTokens = asNum(usage?.promptTokenCount);
-      const finish = [
-        ...new Set(
-          candidates
-            .map((c) => (c as Record<string, unknown>)?.finishReason)
-            .filter((x): x is string => typeof x === "string" && x.length > 0),
-        ),
-      ].join(", ");
-      resParts.push(summaryPart("candidates", candidates.length));
-      if (total > 0) {
-        resParts.push(tokenSummaryPart(total, cached, promptTokens));
-      }
-      if (finish) resParts.push(summaryPart("finish", finish));
-      if (eventCount > 0) resParts.push(summaryPart("sse_events", eventCount));
-    }
-  }
+  const { reqParts: pluginReqParts, resParts } = safeExtractProtocolSummary(
+    standard,
+    req,
+    res,
+    { sseEvents: eventCount },
+  );
+  const reqParts: SummaryPart[] = effort
+    ? [summaryPart("effort", effort), ...pluginReqParts]
+    : pluginReqParts;
 
   return { model, reqParts, resParts };
 }
-
-const PROTOCOL_OPTIONS: { value: Standard; desc: string }[] = [
-  { value: "openai", desc: "OpenAI / compatible Chat Completions (/chat/completions)" },
-  { value: "openai-response", desc: "OpenAI Responses API (/v1/responses)" },
-  { value: "claude", desc: "Anthropic Claude Messages API (/v1/messages)" },
-  { value: "gemini", desc: "Google Gemini generateContent / streamGenerateContent" },
-  { value: "other", desc: "Generic HTTP / JSON / text payload" },
-];
 
 export function FlowInspector({
   flow,
@@ -516,6 +389,7 @@ export function FlowInspector({
               standard={effectiveStandard}
               direction={activeTab}
               body={activeTab === "request" ? flow.request_body : flow.response_body}
+              pairedRequestData={activeTab === "response" ? parsedReq.data : undefined}
               isSse={activeTab === "response" && isResSse}
               sseEvents={sseEventCount}
               path={flow.path}
@@ -584,22 +458,27 @@ export function FlowInspector({
                 </div>
               </button>
 
-              {PROTOCOL_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  className={`cf-protocol-option ${overrideStandard === opt.value ? "is-active" : ""}`}
-                  onClick={() => {
-                    setOverrideStandard(opt.value);
-                    setProtocolModalOpen(false);
-                  }}
-                >
-                  <ProviderIcon standard={opt.value} size={16} />
-                  <div className="cf-protocol-option__text">
-                    <div className="cf-protocol-option__title">{labels[opt.value]}</div>
-                    <div className="cf-protocol-option__desc">{opt.desc}</div>
-                  </div>
-                </button>
+              {PROTOCOL_OPTION_GROUPS.map((group, groupIdx) => (
+                <div key={groupIdx} className="cf-protocol-group">
+                  {groupIdx > 0 && <hr className="cf-protocol-divider" />}
+                  {group.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className={`cf-protocol-option ${overrideStandard === opt.value ? "is-active" : ""}`}
+                      onClick={() => {
+                        setOverrideStandard(opt.value);
+                        setProtocolModalOpen(false);
+                      }}
+                    >
+                      <ProviderIcon standard={opt.value} size={16} />
+                      <div className="cf-protocol-option__text">
+                        <div className="cf-protocol-option__title">{labels[opt.value]}</div>
+                        <div className="cf-protocol-option__desc">{opt.desc}</div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
               ))}
             </div>
           </div>

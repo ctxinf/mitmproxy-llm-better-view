@@ -1,23 +1,9 @@
 import { Component, useMemo, type ReactNode } from "react";
-import type { ClaudeRequest } from "@/types/claude/claude-request";
-import type { ClaudeResponse } from "@/types/claude/claude-response";
-import type { GeminiRequest } from "@/types/gemini/request";
-import type { GeminiResponse } from "@/types/gemini/response";
-import type { OpenaiChatRequest } from "@/types/openai/chat-request";
-import type { OpenaiChatResponse } from "@/types/openai/chat-response";
-import type { OpenaiResponseRequest } from "@/types/openai-response/response-request";
 import { parseContent } from "../../protocol";
 import type { Standard } from "../../types";
 import { labels } from "../../types";
 import { ProviderIcon } from "../ProviderIcon";
-import { ClaudeRequestView } from "./claude/ClaudeRequestView";
-import { ClaudeResponseView } from "./claude/ClaudeResponseView";
-import { GeminiRequestView } from "./gemini/GeminiRequestView";
-import { GeminiResponseView } from "./gemini/GeminiResponseView";
-import { OpenaiChatRequestView } from "./openai/OpenaiChatRequestView";
-import { OpenaiChatResponseView } from "./openai/OpenaiChatResponseView";
-import { OpenaiResponsesRequestView } from "./openai-response/OpenaiResponsesRequestView";
-import { OpenaiResponsesResponseView } from "./openai-response/OpenaiResponsesResponseView";
+import { FORCE_RENDER_STANDARDS, getProtocolPlugin } from "./registry";
 import { SmartViewer } from "./shared/SmartViewer";
 
 class VisualizerErrorBoundary extends Component<
@@ -50,6 +36,7 @@ export function LlmVisualizer({
   standard,
   direction,
   body,
+  pairedRequestData,
   isSse,
   sseEvents,
   path,
@@ -58,6 +45,7 @@ export function LlmVisualizer({
   standard: Standard;
   direction: "request" | "response";
   body: string;
+  pairedRequestData?: unknown;
   isSse: boolean;
   sseEvents: number;
   path: string;
@@ -87,7 +75,7 @@ export function LlmVisualizer({
         <div className="cf-other-bar">
           <span>Unrecognized protocol. Force-render with an LLM visualizer:</span>
           <div className="cf-other-actions">
-            {(["openai", "openai-response", "claude", "gemini"] as const).map((std) => (
+            {FORCE_RENDER_STANDARDS.map((std) => (
               <button
                 key={std}
                 type="button"
@@ -114,39 +102,20 @@ export function LlmVisualizer({
     );
   }
 
-  const renderTypedView = () => {
-    if (standard === "openai") {
-      return direction === "request" ? (
-        <OpenaiChatRequestView data={parsed.data as OpenaiChatRequest} />
-      ) : (
-        <OpenaiChatResponseView
-          data={parsed.data as OpenaiChatResponse}
-          sseEvents={sseEvents}
-        />
-      );
-    }
-
-    if (standard === "openai-response") {
-      return direction === "request" ? (
-        <OpenaiResponsesRequestView data={parsed.data as OpenaiResponseRequest} />
-      ) : (
-        <OpenaiResponsesResponseView data={parsed.data} />
-      );
-    }
-
-    if (standard === "claude") {
-      return direction === "request" ? (
-        <ClaudeRequestView data={parsed.data as ClaudeRequest} />
-      ) : (
-        <ClaudeResponseView data={parsed.data as ClaudeResponse} sseEvents={sseEvents} />
-      );
-    }
-
-    return direction === "request" ? (
-      <GeminiRequestView data={parsed.data as GeminiRequest} path={path} />
-    ) : (
-      <GeminiResponseView data={parsed.data as GeminiResponse} sseEvents={sseEvents} />
+  const plugin = getProtocolPlugin(standard);
+  if (!plugin) {
+    return (
+      <div className="llm-view">
+        <SmartViewer text={body} defaultExpanded />
+      </div>
     );
+  }
+
+  const renderTypedView = () => {
+    const ctx = { path, sseEvents, requestData: pairedRequestData };
+    return direction === "request"
+      ? plugin.renderRequest(parsed.data, ctx)
+      : plugin.renderResponse(parsed.data, ctx);
   };
 
   return (

@@ -225,6 +225,38 @@ fn extract_last_message_preview(standard: &str, input: &Value) -> (String, Strin
                 return (role, text);
             }
         }
+        "openai-embedding" => {
+            if let Some(inp) = input.get("input") {
+                if let Some(s) = inp.as_str() {
+                    return ("input".to_string(), compact_preview(s));
+                }
+                if let Some(first) = inp.as_array().and_then(|a| a.first()).and_then(Value::as_str) {
+                    return ("input".to_string(), compact_preview(first));
+                }
+            }
+        }
+        "rerank" => {
+            if let Some(q) = input.get("query").and_then(Value::as_str) {
+                return ("query".to_string(), compact_preview(q));
+            }
+        }
+        "systemone" => {
+            if let Some(state) = input.get("state").and_then(Value::as_object) {
+                let role = state
+                    .get("tool")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("state")
+                    .to_string();
+                let text = state
+                    .get("fullCommand")
+                    .and_then(Value::as_str)
+                    .or_else(|| state.get("value").and_then(Value::as_str))
+                    .map(compact_preview)
+                    .unwrap_or_default();
+                return (role, text);
+            }
+        }
         _ => {}
     }
     (String::new(), String::new())
@@ -318,13 +350,20 @@ fn request_payload(parsed: &Value) -> &Value {
 }
 
 fn count_message_items(standard: &str, input: &Value) -> Option<i64> {
+    if standard == "systemone" {
+        return input
+            .get("questions")
+            .and_then(Value::as_object)
+            .and_then(|m| i64::try_from(m.len()).ok());
+    }
     let field = match standard {
         "openai" | "claude" => input.get("messages"),
         "gemini" => input.get("contents"),
-        "openai-response" => input.get("input"),
+        "openai-response" | "openai-embedding" => input.get("input"),
+        "rerank" => input.get("documents"),
         _ => None,
     }?;
-    if standard == "openai-response" && field.is_string() {
+    if matches!(standard, "openai-response" | "openai-embedding") && field.is_string() {
         return Some(1);
     }
     field.as_array().and_then(|a| i64::try_from(a.len()).ok())
@@ -433,6 +472,12 @@ pub fn classify(url: &Url, headers: &HeaderMap, body: &[u8], salt: &[u8]) -> Met
     let standard =
         if trimmed_path.ends_with("/responses") {
             "openai-response"
+        } else if trimmed_path.ends_with("/embeddings") {
+            "openai-embedding"
+        } else if trimmed_path.ends_with("/rerank") {
+            "rerank"
+        } else if trimmed_path.ends_with("/systemone") {
+            "systemone"
         } else if path.contains("/chat/completions") || trimmed_path.ends_with("/completions") {
             "openai"
         } else if trimmed_path.ends_with("/v1/messages")
@@ -445,6 +490,10 @@ pub fn classify(url: &Url, headers: &HeaderMap, body: &[u8], salt: &[u8]) -> Met
             || contains("contents")
         {
             "gemini"
+        } else if contains("query") && contains("documents") {
+            "rerank"
+        } else if contains("state") && contains("questions") {
+            "systemone"
         } else if contains("input") && contains("model") {
             "openai-response"
         } else if contains("messages") && contains("model") {
@@ -638,6 +687,10 @@ mod tests {
             ("gemini", r#"{"request":{"contents":[{}]}}"#, Some(1)),
             ("openai-response", r#"{"input":"hello"}"#, Some(1)),
             ("openai-response", r#"{"input":[]}"#, Some(0)),
+            ("openai-embedding", r#"{"input":["a","b","c"]}"#, Some(3)),
+            ("openai-embedding", r#"{"input":"single"}"#, Some(1)),
+            ("rerank", r#"{"query":"q","documents":["a","b"]}"#, Some(2)),
+            ("systemone", r#"{"state":{},"questions":{"a":{},"b":{}}}"#, Some(2)),
             ("other", r#"{"messages":[{}]}"#, None),
             ("openai", r#"{"messages":["#, None),
         ] {
@@ -698,6 +751,21 @@ mod tests {
                 "/v1internal:streamGenerateContent",
                 r#"{"request":{"contents":[]}}"#,
                 "gemini",
+            ),
+            (
+                "/v1/embeddings",
+                r#"{"model":"Qwen3-Embedding-0.6B","input":["hello"]}"#,
+                "openai-embedding",
+            ),
+            (
+                "/v1/rerank",
+                r#"{"model":"Qwen3-Reranker-0.6B","query":"q","documents":["a"]}"#,
+                "rerank",
+            ),
+            (
+                "/v1/systemone",
+                r#"{"model":"vllm-sr/d3-lite","state":{"tool":"bash","fullCommand":"pwd"},"questions":{"reversible":{"type":"noul"}}}"#,
+                "systemone",
             ),
         ] {
             let m = classify(

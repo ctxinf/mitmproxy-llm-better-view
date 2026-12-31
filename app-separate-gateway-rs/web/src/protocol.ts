@@ -8,7 +8,7 @@ import {
   adaptGeminiResponseBody,
 } from "../../../src/lib/transfer/gemini-request-adapter";
 import type { Standard } from "./types";
-const services = {
+const services: Partial<Record<Standard, { transfer(text: string): { success: boolean; data?: unknown; error?: string } }>> = {
   openai: openaiTransferService,
   "openai-response": openaiResponsesTransferService,
   claude: claudeTransferService,
@@ -20,10 +20,18 @@ export function parseContent(
   kind: "request" | "response",
   sse: boolean,
 ): { data: unknown; error?: string } {
-  if (sse && kind === "response" && standard !== "other") {
-    const result = services[standard].transfer(text);
-    if (result.success) return { data: result.data };
-    return { data: text, error: result.error ?? "Stream not recognized" };
+  const service = services[standard];
+  if (sse && kind === "response" && service) {
+    try {
+      const result = service.transfer(text);
+      if (result.success) return { data: result.data };
+      return { data: text, error: result.error ?? "Stream not recognized" };
+    } catch (err) {
+      return {
+        data: text,
+        error: err instanceof Error ? err.message : "Stream parser failed",
+      };
+    }
   }
   try {
     let data = JSON.parse(text);
