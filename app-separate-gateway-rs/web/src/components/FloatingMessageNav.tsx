@@ -1,36 +1,8 @@
-import { useEffect, useMemo, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 interface NavEntry {
   index: string;
   el: HTMLElement;
-}
-
-type PageSlot = { kind: "item"; pos: number; label: string } | { kind: "gap"; key: string };
-
-function buildWindowedSlots(entries: NavEntry[], curPos: number): PageSlot[] {
-  const n = entries.length;
-  if (n <= 20) {
-    return entries.map((e, i) => ({ kind: "item", pos: i, label: `#${e.index}` }));
-  }
-
-  const keep = new Set<number>();
-  keep.add(0);
-  keep.add(n - 1);
-  for (let d = -5; d <= 5; d++) {
-    const p = curPos + d;
-    if (p >= 0 && p < n) keep.add(p);
-  }
-
-  const sorted = [...keep].sort((a, b) => a - b);
-  const slots: PageSlot[] = [];
-  for (let i = 0; i < sorted.length; i++) {
-    const pos = sorted[i];
-    if (i > 0 && pos - sorted[i - 1] > 1) {
-      slots.push({ kind: "gap", key: `gap-${sorted[i - 1]}-${pos}` });
-    }
-    slots.push({ kind: "item", pos, label: `#${entries[pos].index}` });
-  }
-  return slots;
 }
 
 export function FloatingMessageNav({ watchKey, contentRef, scrollRef }: {
@@ -41,6 +13,7 @@ export function FloatingMessageNav({ watchKey, contentRef, scrollRef }: {
   const [visible, setVisible] = useState(false);
   const [entries, setEntries] = useState<NavEntry[]>([]);
   const [curPos, setCurPos] = useState(0);
+  const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const collect = () => {
@@ -97,7 +70,25 @@ export function FloatingMessageNav({ watchKey, contentRef, scrollRef }: {
     };
   }, [entries, contentRef, scrollRef, watchKey]);
 
-  const slots = useMemo(() => buildWindowedSlots(entries, curPos), [entries, curPos]);
+  // Keep the current message in view without scrolling the inspector itself.
+  // Users can independently scroll the complete index to jump to distant messages.
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const active = list?.querySelector<HTMLElement>(".is-active");
+    if (!list || !active) return;
+    const reveal = () => {
+      const bounds = list.getBoundingClientRect();
+      const item = active.getBoundingClientRect();
+      const margin = Math.min(item.height * 2, bounds.height * 0.2);
+      if (item.top < bounds.top + margin || item.bottom > bounds.bottom - margin) {
+        list.scrollTop += item.top - bounds.top - (bounds.height - item.height) / 2;
+      }
+    };
+    reveal();
+    const ro = new ResizeObserver(reveal);
+    ro.observe(list);
+    return () => ro.disconnect();
+  }, [curPos, entries, watchKey]);
 
   const labelWidth = useMemo(
     () => entries.reduce((width, e) => Math.max(width, e.index.length + 1), 2),
@@ -129,25 +120,18 @@ export function FloatingMessageNav({ watchKey, contentRef, scrollRef }: {
       >
         <span aria-hidden="true">↑</span>
       </button>
-      <div className="cf-float-nav__list">
-        {slots.map((slot) =>
-          slot.kind === "gap" ? (
-            <span key={slot.key} className="cf-float-nav__gap" aria-hidden="true">
-              ···
-            </span>
-          ) : (
-            <button
-              key={slot.pos}
-              type="button"
-              className={`cf-float-nav__item ${slot.pos === curPos ? "is-active" : ""}`}
-              onClick={() =>
-                entries[slot.pos]?.el.scrollIntoView({ behavior: "smooth", block: "start" })
-              }
-            >
-              {slot.label}
-            </button>
-          ),
-        )}
+      <div className="cf-float-nav__list" ref={listRef}>
+        {entries.map((entry, pos) => (
+          <button
+            key={pos}
+            type="button"
+            className={`cf-float-nav__item ${pos === curPos ? "is-active" : ""}`}
+            aria-current={pos === curPos ? "true" : undefined}
+            onClick={() => entry.el.scrollIntoView({ behavior: "smooth", block: "start" })}
+          >
+            #{entry.index}
+          </button>
+        ))}
       </div>
     </nav>
   );

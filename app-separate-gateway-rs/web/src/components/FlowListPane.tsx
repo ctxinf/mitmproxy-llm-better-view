@@ -23,6 +23,16 @@ import type { HostIcons } from "../hostIcons";
 import { RoleBadge } from "./llm/shared/RoleBadge";
 import { applyMultiSelectClick, pruneSelection } from "../multiSelect";
 
+function GroupChevron({ collapsed }: { collapsed: boolean }) {
+  return (
+    <svg className={`cf-group-chevron ${collapsed ? "is-collapsed" : ""}`}
+      width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="m6 4.5 4 3.5-4 3.5" stroke="currentColor" strokeWidth="2"
+        strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 type DisplayLine = "line1" | "line2";
 type DropTarget = { line: DisplayLine; before: DisplayFieldId | null };
 
@@ -1134,15 +1144,18 @@ export function FlowListPane({
               className={timeGroup ? "cf-flow-group" : "cf-flow-group-flat"}
             >
               {timeGroup && (
-                <div className="cf-group-row" onClick={() => toggleGroup(timeKey)}>
-                  <span className={`cf-chevron ${timeCollapsed ? "is-collapsed" : ""}`}>▾</span>
-                  <span className="cf-group-row__title">{relativeTime(group.started)}</span>
-                  <span
-                    className="cf-group-count cf-tabular"
-                    title={`count: ${group.items.length}`}
-                  >
-                    {group.items.length}
-                  </span>
+                <div className="cf-group-row">
+                  <button type="button" className="cf-group-toggle" aria-expanded={!timeCollapsed}
+                    onClick={() => toggleGroup(timeKey)}>
+                    <GroupChevron collapsed={timeCollapsed} />
+                    <span className="cf-group-row__title">{relativeTime(group.started)}</span>
+                    <span
+                      className="cf-group-count cf-tabular"
+                      title={`count: ${group.items.length}`}
+                    >
+                      {group.items.length}
+                    </span>
+                  </button>
                   {group.items.length > 1 && (
                     <button
                       type="button"
@@ -1185,17 +1198,18 @@ export function FlowListPane({
                       }
                     >
                       {session.label && (
-                        <div className="cf-session-row" onClick={() => toggleGroup(sessionKey)}>
-                          <span className={`cf-chevron ${sessionCollapsed ? "is-collapsed" : ""}`}>
-                            ▾
-                          </span>
-                          <span className="cf-session-row__title">{session.label}</span>
-                          <span
-                            className="cf-group-count cf-tabular"
-                            title={`count: ${session.items.length}`}
-                          >
-                            {session.items.length}
-                          </span>
+                        <div className="cf-session-row">
+                          <button type="button" className="cf-group-toggle" aria-expanded={!sessionCollapsed}
+                            onClick={() => toggleGroup(sessionKey)}>
+                            <GroupChevron collapsed={sessionCollapsed} />
+                            <span className="cf-session-row__title">{session.label}</span>
+                            <span
+                              className="cf-group-count cf-tabular"
+                              title={`count: ${session.items.length}`}
+                            >
+                              {session.items.length}
+                            </span>
+                          </button>
                           {session.items.length > 1 && (
                             <button
                               type="button"

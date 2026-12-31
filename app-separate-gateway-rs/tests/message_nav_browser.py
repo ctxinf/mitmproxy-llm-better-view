@@ -138,7 +138,9 @@ def run():
                     assert scroller.evaluate("el => el.scrollLeft") > 0
                     page.get_by_role("button", name="Expand list panel").click()
                 else:
-                    assert list_pane.evaluate("el => getComputedStyle(el).position") == "sticky"
+                    # The desktop pane is fixed in the split workspace's normal
+                    # flow, while only its rows and inspector stage scroll.
+                    assert list_pane.evaluate("el => getComputedStyle(el).position") == "relative"
             finally:
                 del rows[3:]
             if width in (820, 821):

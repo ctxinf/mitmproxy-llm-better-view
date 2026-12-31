@@ -1615,28 +1615,56 @@ select:focus-visible {
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 8px;
-  border: none;
-  border-bottom: 1px solid var(--cf-border);
-  background: var(--cf-surface-subtle);
-  color: var(--cf-text-secondary);
+  padding-right: 6px;
+  border-bottom: 1px solid var(--cf-border-strong);
+  background: var(--cf-surface-active);
+  color: var(--cf-text);
   font-size: 11px;
   font-weight: 600;
-  text-align: left;
-  cursor: pointer;
   user-select: none;
 }
 
-.cf-group-row:hover,
-.cf-session-row:hover {
+.cf-session-row {
   background: var(--cf-surface-hover);
+  color: var(--cf-text-secondary);
 }
 
-.cf-session-row {
+.cf-group-toggle {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  gap: 5px;
+  padding: 4px 8px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.cf-session-row .cf-group-toggle {
   padding-left: 14px;
-  font-weight: 500;
-  color: var(--cf-text-muted);
+}
+
+.cf-group-toggle:hover {
+  background: var(--cf-surface-subtle);
+}
+
+.cf-group-toggle:focus-visible {
+  outline-offset: -2px;
+}
+
+.cf-group-chevron {
+  flex-shrink: 0;
+  color: var(--cf-text-secondary);
+  transform: rotate(90deg);
+  transition: transform 0.12s ease;
+}
+
+.cf-group-chevron.is-collapsed {
+  transform: none;
 }
 
 .cf-group-row__title,
@@ -4448,7 +4476,8 @@ select:focus-visible {
   flex: 0 0 auto;
   min-width: 0;
   font: 11px var(--cf-font-mono);
-  max-height: min(360px, 100%);
+  max-height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -4471,6 +4500,7 @@ select:focus-visible {
 }
 
 .cf-float-nav__head {
+  flex-shrink: 0;
   padding: 1px 0;
   margin-bottom: 1px;
   border: none;
@@ -4493,6 +4523,7 @@ select:focus-visible {
   gap: 1px;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
   scrollbar-width: none;
 }
 
@@ -4518,15 +4549,6 @@ select:focus-visible {
 .cf-float-nav__item.is-active {
   color: var(--cf-accent-text);
   font-weight: 700;
-}
-
-.cf-float-nav__gap {
-  font-size: 10px;
-  color: var(--cf-text-muted);
-  padding: 0;
-  line-height: 1.1;
-  text-align: right;
-  user-select: none;
 }
 
 .llm-details {
@@ -4800,12 +4822,17 @@ select:focus-visible {
 
   .cf-inspector-gutter {
     height: auto;
-    top: max(12px, calc(50vh - 180px));
+    top: 12px;
     padding: 0;
   }
 
+  .cf-inspector-gutter__mid {
+    flex: 0 0 auto;
+  }
+
   .cf-float-nav {
-    max-height: min(360px, calc(50vh - 12px));
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
   }
 
   .cf-inspector-gutter__bottom {
