@@ -7,13 +7,9 @@
 
 # 1. Standalone Gateway
 
-**A standalone HTTP(S) reverse proxy for visualizing LLM API traffic, with persistent SQLite history.**
+**A standalone LLM API observability gateway with HTTP(S) reverse proxying, multi-protocol request/response visualization, and persistent SQLite history.**
 
 [Installation & configuration](./app-separate-gateway-rs/README.md)
-
-```bash
-curl -fsSL https://github.com/ctxinf/mitmproxy-llm-better-view/releases/download/llm-better-view-gateway-v0.5.0/install.sh | bash
-```
 
 ![Gateway API protocol visualization](./docs/gateway-showcase.png)
 

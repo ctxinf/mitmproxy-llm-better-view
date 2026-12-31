@@ -7,13 +7,9 @@
 
 # 1. 独立 Gateway
 
-**独立的 HTTP(S) 反向代理与 LLM API 流量可视化工具，使用 SQLite 持久化记录。**
+**独立的 LLM API 可观测性网关，通过 HTTP(S) 反向代理观测和可视化多协议请求与响应，使用 SQLite 持久化记录。**
 
 [安装与配置](../app-separate-gateway-rs/README_CN.md)
-
-```bash
-curl -fsSL https://github.com/ctxinf/mitmproxy-llm-better-view/releases/download/llm-better-view-gateway-v0.5.0/install.sh | bash
-```
 
 ![Gateway API 协议可视化](./gateway-showcase.png)
 
