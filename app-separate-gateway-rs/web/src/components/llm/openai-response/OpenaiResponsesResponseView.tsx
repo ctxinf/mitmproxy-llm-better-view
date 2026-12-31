@@ -9,11 +9,12 @@ import {
 } from "@/types/openai-response/response-response";
 import { BetterDetails } from "../shared/BetterDetails";
 import { CollapsibleSection } from "../shared/CollapsibleSection";
+import { MessageSection } from "../shared/MessageSection";
 import { LabelValueRow } from "../shared/LabelValueRow";
 import { OtherFieldsTable, stringifyField } from "../shared/OtherFieldsTable";
 import { SmartViewer } from "../shared/SmartViewer";
 import { OpenaiTokenUsage } from "../openai/OpenaiTokenUsage";
-import { getResponsesItemId, OpenaiResponseItemCard } from "./OpenaiResponseInputItem";
+import { getResponsesItemId, responsesMessageType, OpenaiResponseItemCard } from "./OpenaiResponseInputItem";
 
 const HIGHLIGHTED_KEYS = new Set([
   "id",
@@ -121,32 +122,27 @@ export function OpenaiResponsesResponseView({
         </CollapsibleSection>
       )}
 
-      <CollapsibleSection
+      <MessageSection
         title="Output"
-        count={outputItems.length}
-        defaultOpen
         storageKey="oai-resp-res-output"
-        enableBulkActions
-      >
-        {outputItems.length === 0 ? (
-          <p className="cf-muted llm-empty-text">No output items</p>
-        ) : (
-          outputItems.map((item, idx) => {
-            const id = getResponsesItemId(item, idx, "openai-response-output");
-            return (
-              <OpenaiResponseItemCard
-                key={id}
-                id={id}
-                item={item}
-                index={idx + 1}
-                response
-                storagePrefix="openai-response-output"
-                storageSubPrefix="openai-response-output-sub"
-              />
-            );
-          })
-        )}
-      </CollapsibleSection>
+        items={outputItems}
+        typeOf={responsesMessageType}
+        emptyText="No output items"
+        renderItem={(item, idx) => {
+          const id = getResponsesItemId(item, idx, "openai-response-output");
+          return (
+            <OpenaiResponseItemCard
+              key={id}
+              id={id}
+              item={item}
+              index={idx + 1}
+              response
+              storagePrefix="openai-response-output"
+              storageSubPrefix="openai-response-output-sub"
+            />
+          );
+        }}
+      />
 
       <BetterDetails title="Full Response">
         <SmartViewer text={JSON.stringify(data, null, 2)} />

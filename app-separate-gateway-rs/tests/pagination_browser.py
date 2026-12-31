@@ -73,20 +73,26 @@ def run():
                 const rect = node => node.getBoundingClientRect();
                 const controls = [...el.querySelectorAll('.cf-list-footer__summary > span,.cf-page-size > *, .cf-pager > *')];
                 const centers = controls.map(e => {const r = rect(e); return r.y+r.height/2});
+                const footer = rect(el), count = rect(el.querySelector('.cf-list-footer__summary'));
+                const pager = rect(el.querySelector('.cf-pager')), size = rect(el.querySelector('.cf-page-size'));
                 return {aligned: Math.max(...centers)-Math.min(...centers)<2,
-                        width:el.clientWidth,scrollWidth:el.scrollWidth,
-                        footerHeight:el.clientHeight};
+                        width:el.clientWidth,scrollWidth:el.scrollWidth,footerHeight:el.clientHeight,
+                        ordered: count.right <= pager.left && pager.right <= size.left,
+                        pagerOffset: Math.abs((pager.left+pager.right-footer.left-footer.right)/2),
+                        rowsRight: footer.right-size.right};
             }""")
-            assert result["aligned"], result
+            assert result["aligned"] and result["ordered"], result
             if pane_width == 360:
                 assert result["scrollWidth"] <= result["width"] + 1, result
+                assert result["pagerOffset"] <= 12 and result["rowsRight"] <= 5, result
             else:
                 # At the minimum desktop pane width, keep all controls in one
                 # horizontal scroll region rather than wrapping or clipping.
                 footer.evaluate("el => el.scrollLeft = el.scrollWidth")
                 expect(pager.get_by_role("button", name="Page 88", exact=True)).to_be_in_viewport()
-                footer.evaluate("el => el.scrollLeft = 0")
                 expect(size).to_be_in_viewport()
+                footer.evaluate("el => el.scrollLeft = 0")
+                expect(pager.get_by_role("button", name="Page 1", exact=True)).to_be_in_viewport()
             if os.getenv("PAGINATION_SCREENSHOT_DIR"):
                 footer.screenshot(path=str(Path(os.environ["PAGINATION_SCREENSHOT_DIR"])/f"footer-{viewport}-{pane_width}.png"))
             page.reload()

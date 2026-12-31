@@ -10,6 +10,7 @@ import type {
 import type { ToolCall } from "@/types/openai/common";
 import { BetterDetails } from "../shared/BetterDetails";
 import { CollapsibleSection } from "../shared/CollapsibleSection";
+import { MessageSection, roleMessageType } from "../shared/MessageSection";
 import { ImageBlock } from "../shared/ImageBlock";
 import { LabelValueRow } from "../shared/LabelValueRow";
 import { MessageItem } from "../shared/MessageItem";
@@ -244,21 +245,14 @@ export function OpenaiChatRequestView({ data }: { data: OpenaiChatRequest }) {
         />
       </CollapsibleSection>
 
-      <CollapsibleSection
+      <MessageSection
         title="Messages"
-        count={messages.length}
-        defaultOpen
         storageKey="openai-req-messages"
-        enableBulkActions
-      >
-        {messages.length === 0 ? (
-          <p className="cf-muted llm-empty-text">No messages</p>
-        ) : (
-          messages.map((msg, idx) => (
-            <OpenaiMessageView key={idx} message={msg} index={idx + 1} />
-          ))
-        )}
-      </CollapsibleSection>
+        items={messages}
+        typeOf={msg => roleMessageType(msg.role)}
+        emptyText="No messages"
+        renderItem={(msg, idx) => <OpenaiMessageView key={idx} message={msg} index={idx + 1} />}
+      />
 
       {tools.length > 0 && (
         <CollapsibleSection

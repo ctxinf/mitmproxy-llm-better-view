@@ -3,6 +3,7 @@ import type { OpenaiResponseTool } from "@/types/openai-response/response-reques
 import { BetterDetails } from "../shared/BetterDetails";
 import { ImageBlock } from "../shared/ImageBlock";
 import { MessageItem } from "../shared/MessageItem";
+import { roleMessageType, type MessageType } from "../shared/MessageSection";
 import { stringifyField } from "../shared/OtherFieldsTable";
 import { SmartViewer } from "../shared/SmartViewer";
 import { SubMessageItem } from "../shared/SubMessageItem";
@@ -159,6 +160,27 @@ function ReasoningParts({ content, label }: { content: unknown; label: string })
   );
 }
 
+function getItemPresentation(item: unknown) {
+  const data = record(item);
+  const type = typeof data.type === "string" ? data.type : "";
+  const isMsg = type === "message" || (data.type === undefined && typeof data.role === "string" && "content" in data);
+  const isReasoning = type === "reasoning";
+  const isCall = type === "function_call" || type === "custom_tool_call";
+  const isOutput = type === "function_call_output" || type === "custom_tool_call_output";
+  const role = isMsg
+    ? typeof data.role === "string" && messageRoles.has(data.role) ? data.role : "message"
+    : isReasoning ? "reasoning"
+      : isCall ? "assistant"
+        : isOutput ? "tool" : type || "unknown";
+  return { type, isMsg, isReasoning, isCall, isOutput, role };
+}
+
+export function responsesMessageType(item: unknown): MessageType {
+  const { type, isCall, isOutput, role } = getItemPresentation(item);
+  if (isCall || isOutput) return { role, label: type, call: isCall ? "call" : "output" };
+  return roleMessageType(role);
+}
+
 // Shared by request input[] (including EasyInputMessage without type) and output[].
 export function OpenaiResponseItemCard({
   id,
@@ -176,16 +198,7 @@ export function OpenaiResponseItemCard({
   response?: boolean;
 }) {
   const data = record(item);
-  const type = typeof data.type === "string" ? data.type : "";
-  const isMsg = type === "message" || (data.type === undefined && typeof data.role === "string" && "content" in data);
-  const isReasoning = type === "reasoning";
-  const isCall = type === "function_call" || type === "custom_tool_call";
-  const isOutput = type === "function_call_output" || type === "custom_tool_call_output";
-  const role = isMsg
-    ? typeof data.role === "string" && messageRoles.has(data.role) ? data.role : "message"
-    : isReasoning ? "reasoning"
-      : isCall ? "assistant"
-        : isOutput ? "tool" : type || "unknown";
+  const { type, isMsg, isReasoning, isCall, isOutput, role } = getItemPresentation(item);
 
   const callId = typeof data.call_id === "string" ? data.call_id : null;
   const callHash = callId ? hashId(callId) : null;

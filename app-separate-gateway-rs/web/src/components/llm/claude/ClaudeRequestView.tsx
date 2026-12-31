@@ -2,6 +2,7 @@ import { hashId } from "@/utils/id/hashId";
 import type { ClaudeMessage, ClaudeRequest, ContentBlock } from "@/types/claude/claude-request";
 import { BetterDetails } from "../shared/BetterDetails";
 import { CollapsibleSection } from "../shared/CollapsibleSection";
+import { MessageSection, roleMessageType } from "../shared/MessageSection";
 import { ImageBlock } from "../shared/ImageBlock";
 import { LabelValueRow } from "../shared/LabelValueRow";
 import { MessageItem } from "../shared/MessageItem";
@@ -246,51 +247,42 @@ export function ClaudeRequestView({ data }: { data: ClaudeRequest }) {
       </CollapsibleSection>
 
       {systemMessages.length > 0 && (
-        <CollapsibleSection
+        <MessageSection
           title="System Messages"
-          count={systemMessages.length}
-          defaultOpen
           storageKey="claude-req-system"
           variant="system"
-        >
-          <div className="llm-msg-flow">
-            {systemMessages.map((msg, idx) => {
-              const cache = "cache_control" in msg && msg.cache_control;
-              return (
-                <SubMessageItem
-                  key={idx}
-                  id={`claude-sys-${idx}-${hashId(msg.text.slice(0, 64))}`}
-                  index={String(idx + 1)}
-                  badgeType="system"
-                  badgeText="SYSTEM"
-                  storagePrefix="claude-sys"
-                  headerExtra={
-                    cache ? <span className="cf-chip">cache: {cache.type}</span> : undefined
-                  }
-                >
-                  <SmartViewer text={msg.text} />
-                </SubMessageItem>
-              );
-            })}
-          </div>
-        </CollapsibleSection>
+          items={systemMessages}
+          typeOf={() => roleMessageType("system")}
+          emptyText="No system messages"
+          renderItem={(msg, idx) => {
+            const cache = "cache_control" in msg && msg.cache_control;
+            return (
+              <SubMessageItem
+                key={idx}
+                id={`claude-sys-${idx}-${hashId(msg.text.slice(0, 64))}`}
+                index={String(idx + 1)}
+                badgeType="system"
+                badgeText="SYSTEM"
+                storagePrefix="claude-sys"
+                headerExtra={
+                  cache ? <span className="cf-chip">cache: {cache.type}</span> : undefined
+                }
+              >
+                <SmartViewer text={msg.text} />
+              </SubMessageItem>
+            );
+          }}
+        />
       )}
 
-      <CollapsibleSection
+      <MessageSection
         title="Messages"
-        count={messages.length}
-        defaultOpen
         storageKey="claude-req-messages"
-        enableBulkActions
-      >
-        {messages.length === 0 ? (
-          <p className="cf-muted llm-empty-text">No messages</p>
-        ) : (
-          messages.map((msg, idx) => (
-            <ClaudeMessageView key={idx} message={msg} index={idx + 1} />
-          ))
-        )}
-      </CollapsibleSection>
+        items={messages}
+        typeOf={msg => roleMessageType(msg.role)}
+        emptyText="No messages"
+        renderItem={(msg, idx) => <ClaudeMessageView key={idx} message={msg} index={idx + 1} />}
+      />
 
       {tools.length > 0 && (
         <CollapsibleSection

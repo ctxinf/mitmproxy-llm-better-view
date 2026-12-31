@@ -1334,17 +1334,6 @@ export function FlowListPane({
           <span className="cf-tabular">
             {itemCount ? offset + 1 : 0}–{itemCount ? Math.min(offset + itemCount, total) : 0} / {total}
           </span>
-          <label className="cf-page-size">
-            <span>Rows</span>
-            <select
-              className="cf-input cf-input--xs"
-              aria-label="Rows per page"
-              value={pageSize}
-              onChange={e => onPageSizeChange(Number(e.target.value))}
-            >
-              {PAGE_SIZE_OPTIONS.map(size => <option key={size} value={size}>{size}</option>)}
-            </select>
-          </label>
         </div>
         {total > pageSize && (
           <nav className="cf-pager" aria-label="Flow pages">
@@ -1362,6 +1351,17 @@ export function FlowListPane({
             )}
           </nav>
         )}
+        <label className="cf-page-size">
+          <span>Rows</span>
+          <select
+            className="cf-input cf-input--xs"
+            aria-label="Rows per page"
+            value={pageSize}
+            onChange={e => onPageSizeChange(Number(e.target.value))}
+          >
+            {PAGE_SIZE_OPTIONS.map(size => <option key={size} value={size}>{size}</option>)}
+          </select>
+        </label>
       </footer>
     </div>
   );

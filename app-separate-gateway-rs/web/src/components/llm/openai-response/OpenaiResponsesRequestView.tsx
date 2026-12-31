@@ -3,11 +3,13 @@ import type {
 } from "@/types/openai-response/response-request";
 import { BetterDetails } from "../shared/BetterDetails";
 import { CollapsibleSection } from "../shared/CollapsibleSection";
+import { MessageSection } from "../shared/MessageSection";
 import { LabelValueRow } from "../shared/LabelValueRow";
 import { OtherFieldsTable } from "../shared/OtherFieldsTable";
 import { SmartViewer } from "../shared/SmartViewer";
 import {
   getResponsesItemId,
+  responsesMessageType,
   getResponsesToolId,
   OpenaiResponseItemCard,
   OpenaiResponseToolCard,
@@ -109,29 +111,24 @@ export function OpenaiResponsesRequestView({ data }: { data: OpenaiResponseReque
         </CollapsibleSection>
       )}
 
-      <CollapsibleSection
+      <MessageSection
         title="Input"
-        count={inputItems.length}
-        defaultOpen
         storageKey="oai-resp-req-input"
-        enableBulkActions
-      >
-        {inputItems.length === 0 ? (
-          <p className="cf-muted llm-empty-text">No input items</p>
-        ) : (
-          inputItems.map((item, idx) => {
-            const id = getResponsesItemId(item, idx, "openai-response-input");
-            return (
-              <OpenaiResponseItemCard
-                key={id}
-                id={id}
-                item={item}
-                index={idx + 1}
-              />
-            );
-          })
-        )}
-      </CollapsibleSection>
+        items={inputItems}
+        typeOf={responsesMessageType}
+        emptyText="No input items"
+        renderItem={(item, idx) => {
+          const id = getResponsesItemId(item, idx, "openai-response-input");
+          return (
+            <OpenaiResponseItemCard
+              key={id}
+              id={id}
+              item={item}
+              index={idx + 1}
+            />
+          );
+        }}
+      />
 
       {tools.length > 0 && (
         <CollapsibleSection

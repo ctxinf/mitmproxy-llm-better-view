@@ -1979,9 +1979,8 @@ select:focus-visible {
   padding: 5px 4px;
   border-top: 1px solid var(--cf-border);
   background: var(--cf-surface-subtle);
-  display: flex;
-  flex-direction: row;
-  flex-wrap: nowrap;
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) max-content minmax(max-content, 1fr);
   align-items: center;
   gap: 4px;
   overflow-x: auto;
@@ -1993,16 +1992,15 @@ select:focus-visible {
 }
 
 .cf-list-footer__summary {
-  display: flex;
-  flex: 1 0 auto;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
+  grid-column: 1;
+  justify-self: start;
 }
 
 .cf-page-size {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
   display: inline-flex;
-  flex: none;
   align-items: center;
   gap: 4px;
 }
@@ -2012,6 +2010,9 @@ select:focus-visible {
 }
 
 .cf-pager {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: center;
   display: flex;
   flex: none;
   flex-wrap: nowrap;
@@ -5059,4 +5060,76 @@ a.dt-subtab { text-decoration: none; }
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+/* Message section actions and type filter; use the same role badges as the messages. */
+.llm-section__icon {
+  flex: 0 0 22px;
+  padding: 0;
+}
+.llm-section__icon:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.llm-message-filter {
+  padding: 0;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 32px);
+  color: var(--cf-text);
+}
+.llm-message-filter::backdrop {
+  background: rgba(15, 23, 42, 0.45);
+}
+.llm-message-filter__body {
+  gap: 12px;
+  padding: 12px;
+  max-height: calc(100dvh - 90px);
+  overflow: auto;
+}
+.llm-message-filter__cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.llm-message-filter__card {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 7px;
+  border: 1px solid var(--cf-border-strong);
+  border-radius: var(--cf-radius-md);
+  background: var(--cf-surface-subtle);
+  color: var(--cf-text-secondary);
+  font-size: 11px;
+}
+.llm-message-filter__card > :first-child {
+  height: auto;
+  min-height: 20px;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.llm-message-filter__card > :last-child {
+  flex-shrink: 0;
+}
+.llm-message-filter__card:hover {
+  border-color: var(--cf-focus);
+}
+.llm-message-filter__card.is-off {
+  background: var(--cf-surface);
+  color: var(--cf-text-muted);
+  border-style: dashed;
+}
+.llm-message-filter__card.is-off > :first-child {
+  color: var(--cf-text-muted);
+  background: var(--cf-surface-hover);
+  opacity: 0.72;
+}
+.llm-message-filter__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
 }

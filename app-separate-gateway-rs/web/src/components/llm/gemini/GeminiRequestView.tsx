@@ -1,6 +1,7 @@
 import type { GeminiRequest } from "@/types/gemini/request";
 import { BetterDetails } from "../shared/BetterDetails";
 import { CollapsibleSection } from "../shared/CollapsibleSection";
+import { MessageSection, roleMessageType } from "../shared/MessageSection";
 import { LabelValueRow } from "../shared/LabelValueRow";
 import { MessageItem } from "../shared/MessageItem";
 import { OtherFieldsTable } from "../shared/OtherFieldsTable";
@@ -92,34 +93,29 @@ export function GeminiRequestView({
         </CollapsibleSection>
       )}
 
-      <CollapsibleSection
+      <MessageSection
         title="Contents"
-        count={contents.length}
-        defaultOpen
         storageKey="gemini-req-contents"
-        enableBulkActions
-      >
-        {contents.length === 0 ? (
-          <p className="cf-muted llm-empty-text">No contents</p>
-        ) : (
-          contents.map((content, idx) => (
-            <MessageItem
-              key={idx}
-              role={content.role ?? "user"}
-              index={String(idx + 1)}
-              count={content.parts?.length ?? 0}
-              dataForRaw={content}
-              storagePrefix="gemini-msg"
-            >
-              <div className="llm-msg-flow">
-                {(content.parts ?? []).map((part, pIdx) => (
-                  <GeminiPartView key={pIdx} part={part} index={pIdx} />
-                ))}
-              </div>
-            </MessageItem>
-          ))
+        items={contents}
+        typeOf={content => roleMessageType(content.role ?? "user")}
+        emptyText="No contents"
+        renderItem={(content, idx) => (
+          <MessageItem
+            key={idx}
+            role={content.role ?? "user"}
+            index={String(idx + 1)}
+            count={content.parts?.length ?? 0}
+            dataForRaw={content}
+            storagePrefix="gemini-msg"
+          >
+            <div className="llm-msg-flow">
+              {(content.parts ?? []).map((part, pIdx) => (
+                <GeminiPartView key={pIdx} part={part} index={pIdx} />
+              ))}
+            </div>
+          </MessageItem>
         )}
-      </CollapsibleSection>
+      />
 
       {totalToolDecls > 0 && (
         <CollapsibleSection
