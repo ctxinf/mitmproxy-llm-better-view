@@ -5133,3 +5133,18 @@ a.dt-subtab { text-decoration: none; }
   gap: 8px;
   font-size: 11px;
 }
+
+/* Captured links and remote media references are display-only. */
+.captured-link-ref,
+.captured-image-ref,
+.llm-image-block--blocked {
+  overflow-wrap: anywhere;
+}
+.llm-image-block--blocked {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px;
+  border: 1px dashed var(--cf-border-strong);
+  border-radius: var(--cf-radius-md);
+}

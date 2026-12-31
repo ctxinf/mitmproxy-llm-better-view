@@ -54,7 +54,7 @@ test("mixed content and function call output preserve type, order and call linka
   const html = request([
     { role: "user", content: [
       { type: "input_text", text: "hello fixture" },
-      { type: "input_image", image_url: "data:image/png;base64,fake" },
+      { type: "input_image", image_url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5OwAAAAASUVORK5CYII=" },
       { type: "input_file", file_id: "file_fixture" },
       { type: "refusal", refusal: "refused fixture" },
       { type: "future_part", whatever: "unknown retained" },
@@ -64,7 +64,7 @@ test("mixed content and function call output preserve type, order and call linka
     { type: "item_reference", id: "reference_fixture" },
     null,
   ]);
-  assert.match(html, /hello fixture.*data:image\/png;base64,fake.*file_fixture.*refused fixture.*unknown retained/s);
+  assert.match(html, /hello fixture.*data:image\/png;base64,iVBORw0KGgo.*file_fixture.*refused fixture.*unknown retained/s);
   assert.match(html, /FUNCTION_CALL.*call_fixture.*sample.*FUNCTION_CALL_OUTPUT.*call_fixture.*result fixture/s);
   assert.match(html, /id="openai-response-call-.*id="openai-response-output-/s);
   assert.match(html, /ITEM_REFERENCE.*reference_fixture/s);

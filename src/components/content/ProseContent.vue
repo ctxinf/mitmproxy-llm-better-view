@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { Marked } from 'marked';
-import { escapeHtmlLiteral, unknownTagLiteralExtensions } from '@/utils/format/markdownUnknownTagExtension';
+import { escapeHtmlLiteral } from '@/utils/format/markdownUnknownTagExtension';
+import { configureCapturedMarkdown } from '@/utils/format/capturedMarkdown';
 
 interface Props {
   content: string;
@@ -18,14 +19,7 @@ defineEmits<{
 }>();
 
 // 使用独立 marked 实例，避免污染全局配置。
-const markdownParser = new Marked({
-  breaks: true,
-  gfm: true
-});
-
-markdownParser.use({
-  extensions: unknownTagLiteralExtensions
-});
+const markdownParser = configureCapturedMarkdown(new Marked());
 
 // 响应式生成 HTML 内容
 const htmlContent = computed(() => {

@@ -570,7 +570,9 @@ def test_service_base_path():
                 assert status==200
                 assert b'name="llmv-base-path" content="/gateway/v2"' in html
                 assert b'<base href="/gateway/v2/"' in html
-                assert "base-uri 'self'" in headers["content-security-policy"].lower()
+                csp = headers["content-security-policy"].lower()
+                for directive in ("base-uri 'self'", "object-src 'none'", "frame-src 'none'", "form-action 'none'"):
+                    assert directive in csp, directive
                 for path in ("/","/_admin/session","/settings","/assets/missing.js",mount+"evil/",mount+"/_admin/no-such"):
                     assert request(port,path)[0]==404,path
                 status,headers,_=request(port,mount+"?view=all")

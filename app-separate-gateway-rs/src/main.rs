@@ -420,7 +420,7 @@ fn serve_asset(path: &str, app: &App) -> Response {
     let kind = mime_guess::from_path(path)
         .first_or_octet_stream()
         .to_string();
-    ([(header::CONTENT_TYPE,kind),(header::CACHE_CONTROL,if path=="index.html"{"no-cache".into()}else{"public, max-age=3600".into()}),(header::CONTENT_SECURITY_POLICY,"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'".into()),(header::X_CONTENT_TYPE_OPTIONS,"nosniff".into()),(header::REFERRER_POLICY,"no-referrer".into())],body).into_response()
+    ([(header::CONTENT_TYPE,kind),(header::CACHE_CONTROL,if path=="index.html"{"no-cache".into()}else{"public, max-age=3600".into()}),(header::CONTENT_SECURITY_POLICY,"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-src 'none'; form-action 'none'; frame-ancestors 'none'; base-uri 'self'".into()),(header::X_CONTENT_TYPE_OPTIONS,"nosniff".into()),(header::REFERRER_POLICY,"no-referrer".into())],body).into_response()
 }
 async fn list(
     State(a): State<App>,

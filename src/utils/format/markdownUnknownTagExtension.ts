@@ -4,7 +4,7 @@ const TAG_NAME_PATTERN = '[A-Za-z][A-Za-z0-9:_.-]*';
 const OPEN_TAG_RE = new RegExp(`^<\\s*(${TAG_NAME_PATTERN})(?=[\\s/>])[^>]*>`);
 const CLOSE_TAG_RE = new RegExp(`^<\\s*\\/\\s*(${TAG_NAME_PATTERN})\\s*>`);
 
-// 常见 HTML 标签白名单：命中时保持 marked 默认 HTML 渲染行为。
+// 已知 HTML 标签交给 marked 的 HTML token 处理；捕获内容 renderer 会将其转义。
 const KNOWN_HTML_TAGS = new Set([
   'a', 'abbr', 'address', 'article', 'aside', 'audio', 'b', 'bdi', 'bdo', 'blockquote',
   'br', 'button', 'caption', 'cite', 'code', 'col', 'colgroup', 'data', 'datalist', 'dd',

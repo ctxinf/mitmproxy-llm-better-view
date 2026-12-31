@@ -2,24 +2,13 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "re
 import { createPortal } from "react-dom";
 import { Marked } from "marked";
 import { detectContentFormat, type ContentFormat } from "@/utils/format/formatContent";
-import {
-  escapeHtmlLiteral,
-  unknownTagLiteralExtensions,
-} from "@/utils/format/markdownUnknownTagExtension";
+import { escapeHtmlLiteral } from "@/utils/format/markdownUnknownTagExtension";
+import { configureCapturedMarkdown } from "@/utils/format/capturedMarkdown";
 import { hashId } from "@/utils/id/hashId";
 import { copyText, useSessionStorageState } from "../../../hooks";
 import { useMessageHeaderSlot } from "./MessageItem";
 
-const markdownParser = new Marked({
-  gfm: true,
-  breaks: true,
-  renderer: {
-    html(token) {
-      return escapeHtmlLiteral(token.text);
-    },
-  },
-  extensions: unknownTagLiteralExtensions,
-});
+const markdownParser = configureCapturedMarkdown(new Marked());
 
 function formatJsonText(text: string): string {
   try {

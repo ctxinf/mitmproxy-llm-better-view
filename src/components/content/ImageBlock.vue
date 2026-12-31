@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, watch } from 'vue';
+import { capturedRasterSrc, capturedImageReference } from '@/utils/format/capturedImage';
 
 interface Props {
   id?: string;
@@ -10,7 +11,7 @@ interface Props {
 
 const props = defineProps<Props>();
 
-const imageUrl = computed(() => {
+const imageReference = computed(() => {
   if (props.url) return props.url;
   if (props.data && props.mimeType) {
     return `data:${props.mimeType};base64,${props.data}`;
@@ -18,7 +19,9 @@ const imageUrl = computed(() => {
   return '';
 });
 
+const imageUrl = computed(() => capturedRasterSrc(imageReference.value));
 const hasError = ref(false);
+watch(imageReference, () => { hasError.value = false; });
 
 function onError() {
   hasError.value = true;
@@ -40,7 +43,8 @@ function onError() {
       @error="onError"
     />
     <div v-else class="image-placeholder">
-      <span>No image data available</span>
+      <span>{{ imageReference ? 'Image preview blocked' : 'No image data available' }}</span>
+      <code v-if="imageReference" class="image-mime">{{ capturedImageReference(imageReference) }}</code>
       <span v-if="mimeType" class="image-mime">{{ mimeType }}</span>
     </div>
   </div>
