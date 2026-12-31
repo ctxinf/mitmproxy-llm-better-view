@@ -2,6 +2,7 @@ import type { Flow } from "./types";
 export interface SessionGroup {
   id: string;
   label: string;
+  tooltip?: string;
   items: Flow[];
 }
 export interface TimeGroup {
@@ -38,22 +39,29 @@ export function groupFlows(
       if (!sub) {
         sub = {
           id,
-          label:
-            sessionEnabled && row.session
-              ? (row.session_source.startsWith("affinity:")
-                  ? "Affinity hint"
-                  : row.session_source === "response_id"
-                    ? "Responses session"
-                    : "Conversation") +
-                " · " +
-                row.session.slice(0, 8)
-              : "",
+          label: "",
           items: [],
         };
         bySession.set(id, sub);
         group.sessions.push(sub);
       }
       sub.items.push(row);
+    }
+    for (const sub of group.sessions) {
+      if (!sessionEnabled || !sub.items[0]?.session) continue;
+      const sources = [...new Set(sub.items.map(row => row.session_source).filter(Boolean))];
+      const inferred = sources.some(source => source.startsWith("affinity:"));
+      const label = inferred
+        ? "Session (inferred)"
+        : sources[0] === "response_id" || sources[0] === "previous_response_id"
+          ? "Responses session"
+          : "Conversation";
+      sub.label = `${label} · ${sub.id.slice(0, 8)}`;
+      const reasons = sources.map(source => source.startsWith("affinity:") ? source.slice("affinity:".length) : source);
+      sub.tooltip = [
+        reasons.length ? `Grouping source: ${reasons.join(", ")}` : "Grouping source: unknown",
+        inferred ? "Shared affinity or cache keys can span different conversations." : "",
+      ].filter(Boolean).join("\n");
     }
   }
   return groups;

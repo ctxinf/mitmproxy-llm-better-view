@@ -16,12 +16,12 @@ FLOW = dict(
     started=STARTED, finished=STARTED + 10, route="sample",
     standard="openai-response", status=200, state="complete",
     content_type="application/json", model="fixture", key_id="", key_mask="",
-    session="session-a-1234", session_source="response_id", req_bytes=200, res_bytes=200,
+    session="session-a-1234", session_source="previous_response_id", req_bytes=200, res_bytes=200,
     req_truncated=False, res_truncated=False, error=None, message_count=COUNT,
     client="codex",
 )
-ROWS = [FLOW, {**FLOW, "id": "second", "started": FLOW["started"] - 1000},
-        {**FLOW, "id": "third", "session": "session-b-1234", "started": FLOW["started"] - 7200000}]
+ROWS = [FLOW, {**FLOW, "id": "second", "session_source": "affinity:prompt_cache_key", "started": FLOW["started"] - 1000},
+        {**FLOW, "id": "third", "session": "session-b-1234", "session_source": "x-session-id", "started": FLOW["started"] - 7200000}]
 DETAIL = {
     **FLOW, "request_headers": [], "response_headers": [],
     "request_body": json.dumps({"model": "fixture", "input": [
@@ -69,6 +69,11 @@ def run():
                 expect(page.locator(selector)).to_have_count(2)
                 expect(page.locator(".cf-flow-row")).to_have_count(3)
                 expect(toggle).to_have_attribute("aria-expanded", "true")
+                if mode == "session":
+                    label = toggle.locator(".cf-session-row__title")
+                    expect(label).to_have_text("Session (inferred) · session-")
+                    expect(label).to_have_attribute("title", "Grouping source: previous_response_id, prompt_cache_key\nShared affinity or cache keys can span different conversations.")
+                    expect(page.locator(selector).nth(1).locator(".cf-session-row__title")).to_have_attribute("title", "Grouping source: x-session-id")
                 icon = toggle.locator("svg")
                 expect(icon).to_be_visible()
                 assert icon.evaluate("el => getComputedStyle(el).transform") != "none"

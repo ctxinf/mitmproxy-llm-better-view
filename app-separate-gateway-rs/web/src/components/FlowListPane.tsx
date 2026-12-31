@@ -1202,7 +1202,7 @@ export function FlowListPane({
                           <button type="button" className="cf-group-toggle" aria-expanded={!sessionCollapsed}
                             onClick={() => toggleGroup(sessionKey)}>
                             <GroupChevron collapsed={sessionCollapsed} />
-                            <span className="cf-session-row__title">{session.label}</span>
+                            <span className="cf-session-row__title" title={session.tooltip}>{session.label}</span>
                             <span
                               className="cf-group-count cf-tabular"
                               title={`count: ${session.items.length}`}
