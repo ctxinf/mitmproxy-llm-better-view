@@ -3,26 +3,25 @@
 <h1>Mitmproxy LLM Better View</h1>
 </div>
 
-
-
-
-**A Tampermonkey script for LLM API Request/Response Visualization in mitmweb.**
-
 <a href="docs/README_CN.md">简体中文README</a>
 
-> [!TIP]
-> <details>
-> <summary>(New) LLM Better View is also available as a standalone gateway.</summary>
->
-> [README](./app-separate-gateway-rs/README.md)
->
-> ```bash
-> curl -fsSL https://github.com/ctxinf/mitmproxy-llm-better-view/releases/download/llm-better-view-gateway-v0.4.8/install.sh | bash
-> ```
->
-> ![Standalone gateway inspecting example LLM traffic](./docs/gateway-preview.png)
->
-> </details>
+# 1. Standalone Gateway
+
+**A standalone HTTP(S) reverse proxy for visualizing LLM API traffic, with persistent SQLite history.**
+
+[Installation & configuration](./app-separate-gateway-rs/README.md)
+
+```bash
+curl -fsSL https://github.com/ctxinf/mitmproxy-llm-better-view/releases/download/llm-better-view-gateway-v0.5.0/install.sh | bash
+```
+
+![Gateway API protocol visualization](./docs/gateway-showcase.png)
+
+---
+
+# 2. Mitmproxy Userscript
+
+**A Tampermonkey script for LLM API Request/Response Visualization in mitmweb.**
 
 <details>
   <summary>Screenshots</summary>

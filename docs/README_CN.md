@@ -3,23 +3,25 @@
 <h1>Mitmproxy LLM Better View</h1>
 </div>
 
-**一个用于在 mitmweb 中可视化大模型 API 请求/响应的 Tampermonkey 脚本。**
-
 <a href="../README.md">English README</a>
 
-> [!TIP]
-> <details>
-> <summary>(New) 现在有一个独立的 Gateway 服务</summary>
->
-> [README](../app-separate-gateway-rs/README_CN.md)
->
-> ```bash
-> curl -fsSL https://github.com/ctxinf/mitmproxy-llm-better-view/releases/download/llm-better-view-gateway-v0.4.8/install.sh | bash
-> ```
->
-> ![独立 Gateway 中的 LLM 示例流量](./gateway-preview.png)
->
-> </details>
+# 1. 独立 Gateway
+
+**独立的 HTTP(S) 反向代理与 LLM API 流量可视化工具，使用 SQLite 持久化记录。**
+
+[安装与配置](../app-separate-gateway-rs/README_CN.md)
+
+```bash
+curl -fsSL https://github.com/ctxinf/mitmproxy-llm-better-view/releases/download/llm-better-view-gateway-v0.5.0/install.sh | bash
+```
+
+![Gateway API 协议可视化](./gateway-showcase.png)
+
+---
+
+# 2. Mitmproxy 油猴脚本
+
+**一个用于在 mitmweb 中可视化大模型 API 请求/响应的 Tampermonkey 脚本。**
 
 <details>
   <summary>截图</summary>
