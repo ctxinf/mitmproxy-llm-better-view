@@ -1,15 +1,12 @@
-<div align="center">
-<img src="../src/assets/icon.png" height="20" alt="icon" />
-<h1>Mitmproxy LLM Better View</h1>
-</div>
+<p align="right"><a href="../README.md">English README</a></p>
 
-<a href="../README.md">English README</a>
+<h1 align="center"><img src="../src/assets/icon.png" height="24" alt="icon" />&nbsp; Mitmproxy LLM Better View</h1>
 
 # 1. 独立 Gateway
 
 **独立的 LLM API 可观测性网关，通过 HTTP(S) 反向代理观测和可视化多协议请求与响应，使用 SQLite 持久化记录。**
 
-[安装与配置](../app-separate-gateway-rs/README_CN.md)
+[详细说明](../app-separate-gateway-rs/README_CN.md) · [安装与配置](../app-separate-gateway-rs/README_CN.md#安装与启动)
 
 ![Gateway API 协议可视化](./gateway-showcase.png)
 

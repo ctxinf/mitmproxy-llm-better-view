@@ -1,15 +1,12 @@
-<div align="center">
-<img src="src/assets/icon.png" height="20" alt="icon" />
-<h1>Mitmproxy LLM Better View</h1>
-</div>
+<p align="right"><a href="docs/README_CN.md">简体中文 README</a></p>
 
-<a href="docs/README_CN.md">简体中文README</a>
+<h1 align="center"><img src="src/assets/icon.png" height="24" alt="icon" />&nbsp; Mitmproxy LLM Better View</h1>
 
 # 1. Standalone Gateway
 
 **A standalone LLM API observability gateway with HTTP(S) reverse proxying, multi-protocol request/response visualization, and persistent SQLite history.**
 
-[Installation & configuration](./app-separate-gateway-rs/README.md)
+[Detail](./app-separate-gateway-rs/README.md) · [Installation & configuration](./app-separate-gateway-rs/README.md#install--run)
 
 ![Gateway API protocol visualization](./docs/gateway-showcase.png)
 
