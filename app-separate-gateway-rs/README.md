@@ -11,11 +11,11 @@ Standalone HTTP(S) reverse proxy and LLM traffic viewer. Supports OpenAI Chat/Re
 **CLI** (Linux x64/ARM64, macOS ARM64)
 
 ```sh
-curl -fsSL https://github.com/ctxinf/mitmproxy-llm-better-view/releases/download/llm-better-view-gateway-v0.5.0/install.sh | bash
+curl -fsSL https://github.com/ctxinf/mitmproxy-llm-better-view/releases/download/llm-better-view-gateway-v0.6.0/install.sh | bash
 ~/.local/bin/llm-better-view-gateway
 ```
 
-Windows x64: download the ZIP from [Releases](https://github.com/ctxinf/mitmproxy-llm-better-view/releases/tag/llm-better-view-gateway-v0.5.0).
+Windows x64: download the ZIP from [Releases](https://github.com/ctxinf/mitmproxy-llm-better-view/releases/tag/llm-better-view-gateway-v0.6.0).
 
 **Docker**
 
@@ -44,6 +44,8 @@ Upgrading? Keep the same Compose project and existing volume name (use `gateway-
 Open <http://127.0.0.1:9090> and set the admin password. Change routes, authentication and capture limits in **Settings**. CLI options: `--db`, `--listen`, `--port`, `--no-auth` (first run), or `LLMV_ADMIN_PASSWORD` for initial setup. See `--help` for TLS options. Use `--base-path /gateway` to mount the UI and API under `/gateway/` (default: `/`); client routes begin with `/gateway/proxy/` when using the default route prefix.
 
 Default DB: `llm-better-view-gateway-flows.sqlite` in the user's data directory (Linux: `~/.local/share/llm-better-view-gateway/`; Docker: `/data/.local/share/llm-better-view-gateway/`). Existing databases are reused.
+
+Capture is asynchronous and bounded. Under storage pressure, captures may be truncated or skipped; exceeding the shared request memory budget returns HTTP 503. See **Settings → Database → Capture performance** and `--help` for memory limits. For high-volume capture of multi-MiB requests, consider `LLMV_CAPTURE_QUEUE_MIB=256`.
 
 Captured bodies may contain sensitive data; the database is not encrypted. Keep the service on a trusted network.
 

@@ -30,7 +30,26 @@ class Mock(http.server.BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         obj = json.loads(body)
         seen.append((self.path, self.headers.get("Authorization"), obj))
-        if self.path.split("?")[0].endswith("/responses") and obj.get("stream"):
+        if obj.get("model") == "finish-reason-fixture":
+            if obj.get("stream"):
+                result=(b'data: {"choices":[{"delta":{"content":"hello"},"finish_reason":null}]}\n\n'
+                    b'data: {"choices":[{"finish_reason":null},{"finish_reason":"stop"}]}\n\n'
+                    b'data: [DONE]\n\n')
+                self.send_response(200)
+                self.send_header("Content-Type","text/event-stream")
+                self.send_header("Content-Length",str(len(result)))
+                self.end_headers()
+                self.wfile.write(result[:95]);self.wfile.flush()
+                time.sleep(.01)
+                self.wfile.write(result[95:]);self.wfile.flush()
+            else:
+                result=json.dumps({"choices":[{"message":{"content":"x"*128*1024},"finish_reason":"length"}]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type","application/json")
+                self.send_header("Content-Length",str(len(result)))
+                self.end_headers()
+                self.wfile.write(result);self.wfile.flush()
+        elif self.path.split("?")[0].endswith("/responses") and obj.get("stream"):
             rid = "resp_second" if obj.get("previous_response_id") else "resp_first"
             event = lambda typ, content: ("event: " + typ + "\ndata: " + json.dumps(content) + "\n\n").encode()
             chunks = [
@@ -77,6 +96,16 @@ def data(*args, status=200, **kwargs):
     actual,headers,body=request(*args,**kwargs)
     assert actual==status,(actual,status,body[:300])
     return json.loads(body) if body else None
+
+def wait_flows(port, path="/_admin/flows", *, count=1, cookie=None, timeout=8):
+    """Capture is asynchronous. Wait for the expected committed rows, not a fixed delay."""
+    deadline = time.monotonic() + timeout
+    while True:
+        result = data(port, path, cookie=cookie)
+        if result["total"] == count and all(row["state"] != "pending" for row in result["items"]):
+            return result
+        assert time.monotonic() < deadline, (path, count, result)
+        time.sleep(0.01)
 
 @contextlib.contextmanager
 def server(tmp,db,port,extra=(),password=None,tls=False,environment=None,ready_path="/"):
@@ -151,7 +180,7 @@ def main():
                     rest=res.read()
                     assert b"response.completed" in rest
                     c.close()
-                all_flows=data(port,"/_admin/flows",cookie=cookie)
+                all_flows=wait_flows(port,count=6,cookie=cookie)
                 assert all_flows["total"]==6,all_flows["total"]
                 items=all_flows["items"]
                 chat=[x for x in items if x["standard"]=="openai"]
@@ -180,7 +209,7 @@ def main():
                 assert request(port,"/_admin/settings","PUT",settings,cookie)[0]==200
                 result=data(port,"/proxy/local/v1/chat/completions","POST",{"model":"truncation-test","messages":[{"role":"user","content":"long text"}]},headers=auth,status=201)
                 assert result["echo"]["messages"][0]["content"]=="long text"
-                truncated=data(port,"/_admin/flows?model=truncation-test",cookie=cookie)["items"][0]
+                truncated=wait_flows(port,"/_admin/flows?model=truncation-test",cookie=cookie)["items"][0]
                 assert truncated["req_truncated"] and truncated["res_truncated"]
                 settings["auth_enabled"]=False
                 assert request(port,"/_admin/settings","PUT",settings,cookie)[0]==200
@@ -285,7 +314,7 @@ def test_proxy_prefix_and_spa():
                     if method!="HEAD":
                         echoed=json.loads(result[2])
                         assert echoed["method"]==method and echoed["path"]=="/base/model%2Fpart?key=a%2Fb&alt=sse"
-                flow_id=data(port,"/_admin/flows",cookie=cookie)["items"][0]["id"]
+                flow_id=wait_flows(port,count=8,cookie=cookie)["items"][0]["id"]
                 html=request(port,"/")[2]
                 for path in ["/settings","/flows","/flows/"+flow_id,*["/flows/"+flow_id+"/"+suffix for suffix in ("request","response","http","http/headers","http/request","http/response","http/timing")]]:
                     status,headers,body=request(port,path)
@@ -331,7 +360,7 @@ def test_message_count():
                 for path,payload,count in cases:
                     assert request(port,"/proxy/counts/"+path,"POST",payload)[0]==201
                     # Use the newest unobserved ID rather than relying on millisecond ordering.
-                    items=data(port,"/_admin/flows?limit=100")["items"]
+                    items=wait_flows(port,"/_admin/flows?limit=100",count=len(expected)+1)["items"]
                     item=next(r for r in items if r["id"] not in expected)
                     assert item["message_count"]==count,(path,item)
                     detail=data(port,"/_admin/flows/"+item["id"])
@@ -340,11 +369,11 @@ def test_message_count():
                 settings=data(port,"/_admin/settings")
                 assert request(port,"/_admin/settings","PUT",{**settings,"capture_bytes":8})[0]==200
                 assert request(port,"/proxy/counts/v1/chat/completions","POST",{"model":"truncated","messages":[{},{}]})[0]==201
-                truncated=data(port,"/_admin/flows?model=truncated")["items"][0]
+                truncated=wait_flows(port,"/_admin/flows?model=truncated")["items"][0]
                 assert truncated["req_truncated"] and truncated["message_count"]==2
                 assert request(port,"/_admin/settings","PUT",{**settings,"capture_bytes":0})[0]==200
                 assert request(port,"/proxy/counts/v1/messages","POST",{"model":"uncaptured","messages":[{},{},{}]})[0]==201
-                uncaptured=data(port,"/_admin/flows?model=uncaptured")["items"][0]
+                uncaptured=wait_flows(port,"/_admin/flows?model=uncaptured")["items"][0]
                 assert uncaptured["req_truncated"] and uncaptured["message_count"]==3
             with server(tmp,db,port):
                 # Newly computed counts survive restart even when capture was off.
@@ -461,7 +490,7 @@ def test_client_identity():
                 for num,(headers,expected) in enumerate(cases):
                     model=f"fixture-{num}"
                     assert request(port,"/proxy/client-id/v1/chat/completions","POST",{"model":model,"messages":[]},headers=headers)[0]==201
-                    item=data(port,"/_admin/flows?model="+model)["items"][0]
+                    item=wait_flows(port,"/_admin/flows?model="+model)["items"][0]
                     assert item["client"]==expected,(headers,item)
                     detail=data(port,"/_admin/flows/"+item["id"])
                     assert detail["client"]==expected
@@ -662,7 +691,7 @@ def test_batch_delete_and_cleanup():
                 for i in range(5):
                     assert data(port, "/proxy/demo/v1/chat/completions", "POST", {"model": f"m{i}", "messages": []}, status=201)["ok"]
 
-                items = data(port, "/_admin/flows", cookie=cookie)["items"]
+                items = wait_flows(port, count=5, cookie=cookie)["items"]
                 assert len(items) == 5
 
                 # Adjust timestamps in SQLite to test deterministic time ranges & pending preservation
@@ -769,6 +798,79 @@ def test_unmatched_warn_logging():
         assert "unmatched request" not in log2, log2
     print("PASS unmatched request console warn logging (default on, --no-warn-unmatched disables)")
 
+def test_async_capture():
+    """A stalled writer cannot stall a valid upstream response or WAL reader."""
+    with tempfile.TemporaryDirectory(prefix="llmv-capture-") as tmp:
+        db=Path(tmp)/"flows.sqlite"
+        port=free_port()
+        with http.server.ThreadingHTTPServer(("127.0.0.1",0),Mock) as upstream:
+            threading.Thread(target=upstream.serve_forever,daemon=True).start()
+            try:
+                with server(tmp,db,port,extra=("--no-auth","--capture-queue-mib","1","--request-memory-mib","2")):
+                    assert request(port,"/_admin/routes","PUT",{"name":"mock","upstream":f"http://127.0.0.1:{upstream.server_port}","enabled":True})[0]==204
+                    # Hold a real SQLite write lock until the proxy returns.
+                    with sqlite3.connect(db, isolation_level=None) as lock:
+                        lock.execute("BEGIN IMMEDIATE")
+                        try:
+                            t=time.monotonic()
+                            assert data(port,"/proxy/mock/v1/chat/completions","POST",{"model":"blocked-writer","messages":[]},status=201)["ok"]
+                            assert time.monotonic()-t<2.0
+                            assert data(port,"/_admin/flows")["total"]==0
+                            assert data(port,"/_admin/routes")[0]["name"]=="mock"
+                        finally: lock.execute("ROLLBACK")
+                    row=wait_flows(port,"/_admin/flows?model=blocked-writer")["items"][0]
+                    assert row["state"]=="complete"
+                    # An oversize capture queue reservation drops the body rather than
+                    # the forward request; metadata and terminal state remain.
+                    payload={"model":"over-budget","messages":[{"role":"user","content":"x"*(1536*1024)}]}
+                    assert data(port,"/proxy/mock/v1/chat/completions","POST",payload,status=201)["echo"]==payload
+                    row=wait_flows(port,"/_admin/flows?model=over-budget")["items"][0]
+                    detail=data(port,"/_admin/flows/"+row["id"])
+                    assert row["req_truncated"] and detail["request_body"]==""
+                    info=data(port,"/_admin/info")["performance"]
+                    assert info["storage"]["dropped_capture_bytes"]>=1536*1024,info
+                    # Unknown-length/chunked callers charge actual bytes instead
+                    # of reserving their whole configured per-request maximum.
+                    chunked = http.client.HTTPConnection("127.0.0.1",port,timeout=5)
+                    try:
+                        chunked.request("POST","/proxy/mock/v1/chat/completions",
+                            iter([b'{"model":"chunked-memory",',b'"messages":[]}']),
+                            {"Content-Type":"application/json"},encode_chunked=True)
+                        response=chunked.getresponse()
+                        assert response.status==201,response.status
+                        assert json.loads(response.read())["echo"]["model"]=="chunked-memory"
+                    finally: chunked.close()
+                    assert wait_flows(port,"/_admin/flows?model=chunked-memory")["total"]==1
+                    # Global request memory budget is independent from capture storage.
+                    # A rejected Content-Length need not be uploaded (and clients
+                    # writing the entire body without Expect may see a closed socket).
+                    oversized = http.client.HTTPConnection("127.0.0.1",port,timeout=5)
+                    try:
+                        oversized.putrequest("POST","/proxy/mock/v1/chat/completions")
+                        oversized.putheader("Content-Type","application/json")
+                        oversized.putheader("Content-Length",str(3*1024**2))
+                        oversized.putheader("Expect","100-continue")
+                        oversized.endheaders()
+                        response=oversized.getresponse()
+                        assert response.status==503, response.status
+                        response.read()
+                    finally: oversized.close()
+                    assert data(port,"/_admin/info")["performance"]["storage"]["request_rejected"]==1
+                    assert data(port,"/_admin/flows?model=reject")["total"]==0
+                    # Split SSE lines and multiple choices must not lose finish reason;
+                    # large non-stream JSON is parsed outside the writer transaction.
+                    for stream, expected, count in [(True,"stop",1),(False,"length",2)]:
+                        result=request(port,"/proxy/mock/v1/chat/completions","POST",{"model":"finish-reason-fixture","messages":[],"stream":stream})
+                        assert result[0]==200
+                        rows=wait_flows(port,"/_admin/flows?model=finish-reason-fixture",count=count)["items"]
+                        item=next(r for r in rows if r["finish_reason"]==expected)
+                        assert item["state"]=="complete"
+                        assert request(port,"/_admin/flows/"+item["id"]+"/body/response")[2]==result[2]
+                with server(tmp,db,port):
+                    assert wait_flows(port,count=5)["total"]==5
+            finally: upstream.shutdown()
+    print("PASS async fail-open capture, independent WAL reads, bounded capture and request memory, restart")
+
 if __name__ == "__main__":
     main()
     test_default_database()
@@ -780,5 +882,6 @@ if __name__ == "__main__":
     test_batch_delete_and_cleanup()
     test_route_ordering()
     test_unmatched_warn_logging()
+    test_async_capture()
     from relay_compat import run as verify_relays
     verify_relays(server, free_port, request, data)

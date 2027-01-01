@@ -1309,6 +1309,40 @@ export function SettingsView({
                 </span>
               </div>
             </div>
+            {info.performance && (() => {
+              const p = info.performance;
+              const s = p.storage;
+              const ms = (us: number) => `${(us / 1000).toFixed(1)} ms`;
+              const rows = [
+                ["Writer queue", `${s.queue_slots_used.toLocaleString()} / ${s.queue_slots_limit.toLocaleString()} (${s.writer_active_commands.toLocaleString()} writing)`],
+                ["Capture buffer", `${formatBytes(s.capture_buffer_bytes)} / ${formatBytes(s.capture_buffer_limit)}`],
+                ["Request memory", `${formatBytes(p.request_memory_bytes)} / ${formatBytes(p.request_memory_limit)}`],
+                ["Inspection buffer", `${formatBytes(p.inspect_memory_bytes)} / ${formatBytes(p.inspect_memory_limit)}`],
+                ["Queue wait (avg / max)", `${ms(s.queue_wait_avg_us)} / ${ms(s.queue_wait_max_us)}`],
+                ["Write batch (avg / max)", `${ms(s.write_avg_us)} / ${ms(s.write_max_us)}`],
+                ["First response (avg / max)", `${ms(s.first_response_avg_us)} / ${ms(s.first_response_max_us)}`],
+                ["Dropped captures / bytes", `${s.dropped_flows.toLocaleString()} / ${formatBytes(s.dropped_capture_bytes)}`],
+                ["Write errors", s.write_errors.toLocaleString()],
+                ["Request memory rejections", s.request_rejected.toLocaleString()],
+                ["Metadata inspection skips", s.finish_scan_skipped.toLocaleString()],
+              ];
+              return <details>
+                <summary>Capture performance</summary>
+                <div className="cf-kv-flat">
+                  {rows.map(([label, value]) => <div className="cf-kv-flat__row" key={label}>
+                    <span className="cf-kv-flat__label">{label}</span>
+                    <span className="cf-kv-flat__value cf-tabular">{value}</span>
+                  </div>)}
+                  <div className="cf-kv-flat__row">
+                    <span className="cf-muted">Counters since server start</span>
+                    <button type="button" className="cf-btn cf-btn--ghost cf-btn--xs"
+                      onClick={() => refresh(false).catch((e) => setError(e instanceof Error ? e.message : String(e)))}>
+                      Refresh
+                    </button>
+                  </div>
+                </div>
+              </details>;
+            })()}
           </section>
         )}
 

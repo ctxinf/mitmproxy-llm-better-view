@@ -382,7 +382,7 @@ fn push_unique(out: &mut Vec<String>, val: &str) {
     }
 }
 
-fn collect_finish_from_json(standard: &str, val: &Value, out: &mut Vec<String>) {
+pub(crate) fn collect_finish_from_json(standard: &str, val: &Value, out: &mut Vec<String>) {
     match standard {
         "openai" => {
             if let Some(choices) = val.get("choices").and_then(Value::as_array) {

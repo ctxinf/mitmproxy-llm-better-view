@@ -3,12 +3,13 @@ mod classify;
 mod db;
 mod host_icons;
 mod proxy;
+mod storage;
 
 use anyhow::{Context, Result, bail};
 use auth::{ApiResult, Error, bad, check_mutation, hash_password, random_token, require};
 use axum::{
-    body::HttpBody,
     Json, Router,
+    body::HttpBody,
     extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{HeaderMap, Method, StatusCode, header},
     response::{IntoResponse, Response},
@@ -16,8 +17,8 @@ use axum::{
 };
 use clap::Parser;
 use db::{Db, Filter, Route, Settings};
-use rust_embed::RustEmbed;
 use host_icons::{HostIcon, normalize_host};
+use rust_embed::RustEmbed;
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -52,6 +53,15 @@ struct Args {
     /// Optional extra trusted CA certificate (PEM) for private HTTPS upstreams.
     #[arg(long)]
     upstream_ca: Option<PathBuf>,
+    /// Global in-flight request-body budget, MiB (overload returns HTTP 503).
+    #[arg(long, env = "LLMV_REQUEST_MEMORY_MIB", default_value_t = 512, value_parser = clap::value_parser!(u32).range(1..=4095))]
+    request_memory_mib: u32,
+    /// Global capture payload buffer budget, MiB (overload truncates capture, not proxy traffic).
+    #[arg(long, env = "LLMV_CAPTURE_QUEUE_MIB", default_value_t = 128, value_parser = clap::value_parser!(u32).range(1..=2048))]
+    capture_queue_mib: u32,
+    /// Global response metadata inspection budget, MiB.
+    #[arg(long, env = "LLMV_INSPECT_MEMORY_MIB", default_value_t = 64, value_parser = clap::value_parser!(u32).range(1..=2048))]
+    inspect_memory_mib: u32,
     /// Disable console warning logs for incoming requests that do not match any enabled route.
     #[arg(long)]
     no_warn_unmatched: bool,
@@ -67,10 +77,16 @@ fn normalize_base_path(value: &str) -> std::result::Result<String, String> {
     }
     let path = value.strip_suffix('/').unwrap_or(value);
     let segments = path.strip_prefix('/').ok_or_else(|| err.to_string())?;
-    if path.len() > 512 || !segments.split('/').all(|segment| {
-        !segment.is_empty() && segment != "." && segment != ".." &&
-            segment.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~'))
-    }) {
+    if path.len() > 512
+        || !segments.split('/').all(|segment| {
+            !segment.is_empty()
+                && segment != "."
+                && segment != ".."
+                && segment
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~'))
+        })
+    {
         return Err(err.into());
     }
     Ok(path.to_string())
@@ -125,7 +141,9 @@ fn default_db_path() -> PathBuf {
     {
         if let Some(home) = std::env::var_os("HOME").filter(|s| !s.is_empty()) {
             return db_in_user_data_dir(
-                PathBuf::from(home).join("Library").join("Application Support"),
+                PathBuf::from(home)
+                    .join("Library")
+                    .join("Application Support"),
             );
         }
     }
@@ -178,6 +196,11 @@ struct App {
     secure_cookie: bool,
     warn_unmatched: bool,
     login_limit: Arc<tokio::sync::Semaphore>,
+    request_budget: Arc<tokio::sync::Semaphore>,
+    request_budget_limit: usize,
+    inspect_budget: Arc<tokio::sync::Semaphore>,
+    inspect_budget_limit: usize,
+    parse_slots: Arc<tokio::sync::Semaphore>,
 }
 #[derive(RustEmbed)]
 #[folder = "web/dist/"]
@@ -197,8 +220,9 @@ async fn main() -> Result<()> {
     }
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("llm_better_view_gateway=warn")),
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+                tracing_subscriber::EnvFilter::new("llm_better_view_gateway=warn")
+            }),
         )
         .init();
     // Explicitly use the same TLS crypto provider for the HTTP client and server.
@@ -210,7 +234,8 @@ async fn main() -> Result<()> {
     if let Some(parent) = db_path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
     }
-    let db = Db::open(&db_path)?;
+    let db = Db::open(&db_path, args.capture_queue_mib as usize * 1024 * 1024)?;
+    let shutdown_db = db.clone();
     if db.kv("settings").await?.is_none() {
         let mut settings = Settings::default();
         settings.auth_enabled = !args.no_auth;
@@ -265,7 +290,22 @@ async fn main() -> Result<()> {
         secure_cookie,
         warn_unmatched: !args.no_warn_unmatched,
         login_limit: Arc::new(tokio::sync::Semaphore::new(2)),
+        request_budget: Arc::new(tokio::sync::Semaphore::new(
+            args.request_memory_mib as usize * 1024 * 1024,
+        )),
+        request_budget_limit: args.request_memory_mib as usize * 1024 * 1024,
+        inspect_budget: Arc::new(tokio::sync::Semaphore::new(
+            args.inspect_memory_mib as usize * 1024 * 1024,
+        )),
+        inspect_budget_limit: args.inspect_memory_mib as usize * 1024 * 1024,
+        parse_slots: Arc::new(tokio::sync::Semaphore::new(
+            std::thread::available_parallelism()
+                .map_or(4, |n| n.get())
+                .clamp(2, 32),
+        )),
     };
+    let shutdown_inspect = app.inspect_budget.clone();
+    let shutdown_inspect_limit = app.inspect_budget_limit as u32;
     let admin = Router::new()
         .route("/session", get(auth::session))
         .route("/session/refresh", post(auth::refresh_session))
@@ -285,7 +325,10 @@ async fn main() -> Result<()> {
         .route("/routes/reorder", axum::routing::put(reorder_routes))
         .route("/routes/{name}", delete(delete_route))
         .route("/host-icons", get(get_host_icons))
-        .route("/host-icons/{host}", axum::routing::put(put_host_icon).delete(delete_host_icon))
+        .route(
+            "/host-icons/{host}",
+            axum::routing::put(put_host_icon).delete(delete_host_icon),
+        )
         .layer(DefaultBodyLimit::max(128 * 1024))
         .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
             header::CACHE_CONTROL,
@@ -298,26 +341,50 @@ async fn main() -> Result<()> {
     println!("LLM Better View Gateway listening on {listen}");
     println!("Database: {}", db_path.display());
     if needs_web_setup {
-        println!(
-            "First-run setup: open {listen} in your browser to set the admin password."
-        );
+        println!("First-run setup: open {listen} in your browser to set the admin password.");
     }
     if let (Some(cert), Some(key)) = (args.tls_cert, args.tls_key) {
         let config = axum_server::tls_rustls::RustlsConfig::from_pem_file(cert, key)
             .await
             .context("load TLS certificate/key")?;
+        let handle = axum_server::Handle::new();
+        let shutdown_handle = handle.clone();
+        tokio::spawn(async move {
+            shutdown_signal().await;
+            shutdown_handle.graceful_shutdown(None);
+        });
         axum_server::bind_rustls(addr, config)
+            .handle(handle)
             .serve(router.into_make_service())
             .await?;
     } else {
         let listener = tokio::net::TcpListener::bind(addr).await?;
         axum::serve(listener, router)
-            .with_graceful_shutdown(async {
-                let _ = tokio::signal::ctrl_c().await;
-            })
+            .with_graceful_shutdown(shutdown_signal())
             .await?;
     }
+    // Network tasks have drained. Wait for large JSON metadata parsing jobs
+    // to release their buffers and enqueue their terminal capture markers.
+    let _inspect = shutdown_inspect
+        .acquire_many_owned(shutdown_inspect_limit)
+        .await?;
+    shutdown_db.flush().await?;
     Ok(())
+}
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("install SIGTERM handler");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {},
+            _ = term.recv() => {},
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }
 pub(crate) fn warn_unmatched(app: &App, method: &Method, path: &str, reason: &str) {
     if app.warn_unmatched {
@@ -335,13 +402,29 @@ async fn dispatch(State(app): State<App>, req: Request) -> ApiResult<Response> {
         outer_path
     } else if outer_path == app.base_path {
         if req.method() != Method::GET && req.method() != Method::HEAD {
-            warn_unmatched(&app, req.method(), outer_path, "method not allowed at base_path");
+            warn_unmatched(
+                &app,
+                req.method(),
+                outer_path,
+                "method not allowed at base_path",
+            );
             return Ok(StatusCode::NOT_FOUND.into_response());
         }
-        let query = req.uri().query().map(|q| format!("?{q}")).unwrap_or_default();
+        let query = req
+            .uri()
+            .query()
+            .map(|q| format!("?{q}"))
+            .unwrap_or_default();
         let location = format!("{}/{}", app.base_path, query);
-        return Ok((StatusCode::PERMANENT_REDIRECT, [(header::LOCATION, location)]).into_response());
-    } else if let Some(path) = outer_path.strip_prefix(&app.base_path).filter(|p| p.starts_with('/')) {
+        return Ok((
+            StatusCode::PERMANENT_REDIRECT,
+            [(header::LOCATION, location)],
+        )
+            .into_response());
+    } else if let Some(path) = outer_path
+        .strip_prefix(&app.base_path)
+        .filter(|p| p.starts_with('/'))
+    {
         path
     } else {
         warn_unmatched(&app, req.method(), outer_path, "outside base_path");
@@ -352,15 +435,32 @@ async fn dispatch(State(app): State<App>, req: Request) -> ApiResult<Response> {
         warn_unmatched(&app, req.method(), outer_path, "unknown admin path");
         return Ok(StatusCode::NOT_FOUND.into_response());
     }
-    let settings = app.db.settings().await?;
-    if let Some(rest) = path.strip_prefix(&settings.proxy_prefix)
+    let config = app.db.config();
+    let settings = &config.settings;
+    if let Some(rest) = path
+        .strip_prefix(&settings.proxy_prefix)
         .and_then(|suffix| suffix.strip_prefix('/'))
     {
         let name = rest.split('/').next().unwrap_or("");
-        if !name.is_empty() && name.len() <= 64
-            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        if !name.is_empty()
+            && name.len() <= 64
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         {
-            return proxy::proxy(app, name.to_owned(), settings, req).await;
+            if let Some(route) = config.routes.iter().find(|r| r.name == name && r.enabled) {
+                return proxy::proxy(app, route.clone(), settings.clone(), req).await;
+            }
+            let reason = if config.routes.iter().any(|r| r.name == name) {
+                "disabled route"
+            } else {
+                "unknown route"
+            };
+            warn_unmatched(&app, req.method(), outer_path, reason);
+            return Err(Error(
+                StatusCode::NOT_FOUND,
+                "Unknown or disabled route".into(),
+            ));
         }
         warn_unmatched(&app, req.method(), outer_path, "invalid route name");
         return Ok(StatusCode::NOT_FOUND.into_response());
@@ -370,18 +470,29 @@ async fn dispatch(State(app): State<App>, req: Request) -> ApiResult<Response> {
         return Ok(StatusCode::NOT_FOUND.into_response());
     }
     let is_head = req.method() == Method::HEAD;
-    let is_spa_path = matches!(path, "/" | "/settings" | "/settings/" | "/flows" | "/flows/")
-        || path.strip_prefix("/flows/").is_some_and(|rest| {
-            let mut parts = rest.split('/');
-            let valid_id = parts.next().is_some_and(|id| uuid::Uuid::parse_str(id).is_ok());
-            let valid_suffix = match parts.next() {
-                None | Some("request" | "response") => true,
-                Some("http") => matches!(parts.next(), None | Some("headers" | "request" | "response" | "timing")),
-                _ => false,
-            };
-            valid_id && valid_suffix && parts.next().is_none()
-        });
-    let asset = if is_spa_path { "index.html" } else { path.trim_start_matches('/') };
+    let is_spa_path = matches!(
+        path,
+        "/" | "/settings" | "/settings/" | "/flows" | "/flows/"
+    ) || path.strip_prefix("/flows/").is_some_and(|rest| {
+        let mut parts = rest.split('/');
+        let valid_id = parts
+            .next()
+            .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok());
+        let valid_suffix = match parts.next() {
+            None | Some("request" | "response") => true,
+            Some("http") => matches!(
+                parts.next(),
+                None | Some("headers" | "request" | "response" | "timing")
+            ),
+            _ => false,
+        };
+        valid_id && valid_suffix && parts.next().is_none()
+    });
+    let asset = if is_spa_path {
+        "index.html"
+    } else {
+        path.trim_start_matches('/')
+    };
     let mut response = serve_asset(asset, &app);
     if response.status() == StatusCode::NOT_FOUND {
         warn_unmatched(&app, req.method(), outer_path, "not found");
@@ -389,7 +500,9 @@ async fn dispatch(State(app): State<App>, req: Request) -> ApiResult<Response> {
     if is_head {
         // Fallback handlers do not receive axum's automatic GET/HEAD adaptation.
         if let Some(length) = response.body().size_hint().exact() {
-            response.headers_mut().insert(header::CONTENT_LENGTH, header::HeaderValue::from(length));
+            response
+                .headers_mut()
+                .insert(header::CONTENT_LENGTH, header::HeaderValue::from(length));
         }
         *response.body_mut() = axum::body::Body::empty();
     }
@@ -397,7 +510,8 @@ async fn dispatch(State(app): State<App>, req: Request) -> ApiResult<Response> {
 }
 fn mounted_index_html(base_path: &str) -> Result<Vec<u8>> {
     let asset = Assets::get("index.html").context("Embedded index.html not found")?;
-    let html = std::str::from_utf8(asset.data.as_ref()).context("Embedded index.html is not UTF-8")?;
+    let html =
+        std::str::from_utf8(asset.data.as_ref()).context("Embedded index.html is not UTF-8")?;
     // Both markers are built into the trusted frontend entry point. Fail at
     // startup rather than serve a partially mounted HTML document.
     const META: &str = r#"name="llmv-base-path" content="""#;
@@ -405,7 +519,11 @@ fn mounted_index_html(base_path: &str) -> Result<Vec<u8>> {
     if html.matches(META).count() != 1 || html.matches(BASE).count() != 1 {
         bail!("Embedded index.html is missing or duplicates the mount-path placeholders");
     }
-    Ok(html.replace(META, &format!(r#"name="llmv-base-path" content="{base_path}""#))
+    Ok(html
+        .replace(
+            META,
+            &format!(r#"name="llmv-base-path" content="{base_path}""#),
+        )
         .replace(BASE, &format!(r#"<base href="{base_path}/""#))
         .into_bytes())
 }
@@ -587,7 +705,9 @@ async fn delete_host_icon(
 }
 
 pub(crate) fn build_time_ms() -> u64 {
-    env!("LLMV_BUILD_TIME").parse().expect("build.rs emits Unix milliseconds")
+    env!("LLMV_BUILD_TIME")
+        .parse()
+        .expect("build.rs emits Unix milliseconds")
 }
 
 async fn settings(State(a): State<App>, h: HeaderMap) -> ApiResult<Json<Settings>> {
@@ -603,16 +723,22 @@ async fn system_info(State(a): State<App>, h: HeaderMap) -> ApiResult<Json<serde
     let flow_count = a.db.flow_count().await?;
     let session = if let Some(t) = auth::cookie_token(&h) {
         let fp = classify::fingerprint(&a.salt, t);
-        a.db.session_meta(fp).await?.map(|(created, expires, refreshed)| {
-            let fallback_created = expires.saturating_sub(86400 * 7 * 1000);
-            let created_at = if created > 0 { created } else { fallback_created };
-            let refreshed_at = if refreshed > 0 { refreshed } else { created_at };
-            json!({
-                "created_at": created_at,
-                "expires_at": expires,
-                "refreshed_at": refreshed_at
+        a.db.session_meta(fp)
+            .await?
+            .map(|(created, expires, refreshed)| {
+                let fallback_created = expires.saturating_sub(86400 * 7 * 1000);
+                let created_at = if created > 0 {
+                    created
+                } else {
+                    fallback_created
+                };
+                let refreshed_at = if refreshed > 0 { refreshed } else { created_at };
+                json!({
+                    "created_at": created_at,
+                    "expires_at": expires,
+                    "refreshed_at": refreshed_at
+                })
             })
-        })
     } else {
         None
     };
@@ -629,6 +755,13 @@ async fn system_info(State(a): State<App>, h: HeaderMap) -> ApiResult<Json<serde
         "db_bytes": db_bytes,
         "wal_bytes": wal_bytes,
         "flow_count": flow_count,
+        "performance": {
+            "storage": a.db.stats(),
+            "request_memory_bytes": a.request_budget_limit.saturating_sub(a.request_budget.available_permits()),
+            "request_memory_limit": a.request_budget_limit,
+            "inspect_memory_bytes": a.inspect_budget_limit.saturating_sub(a.inspect_budget.available_permits()),
+            "inspect_memory_limit": a.inspect_budget_limit,
+        },
         "session": session
     })))
 }

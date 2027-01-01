@@ -122,6 +122,32 @@ export interface SessionTiming {
   expires_at: number;
   refreshed_at: number;
 }
+export interface PerformanceInfo {
+  storage: {
+    queue_slots_used: number;
+    queue_slots_limit: number;
+    writer_active_commands: number;
+    capture_buffer_bytes: number;
+    capture_buffer_limit: number;
+    dropped_flows: number;
+    dropped_capture_bytes: number;
+    write_errors: number;
+    write_batches: number;
+    write_commands: number;
+    write_avg_us: number;
+    write_max_us: number;
+    queue_wait_avg_us: number;
+    queue_wait_max_us: number;
+    request_rejected: number;
+    finish_scan_skipped: number;
+    first_response_avg_us: number;
+    first_response_max_us: number;
+  };
+  request_memory_bytes: number;
+  request_memory_limit: number;
+  inspect_memory_bytes: number;
+  inspect_memory_limit: number;
+}
 export interface SystemInfo {
   server: BuildInfo;
   listen: string;
@@ -130,6 +156,7 @@ export interface SystemInfo {
   db_bytes: number;
   wal_bytes: number;
   flow_count: number;
+  performance?: PerformanceInfo;
   session: SessionTiming | null;
 }
 export const labels: Record<Standard, string> = {

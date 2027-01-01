@@ -11,11 +11,11 @@
 **CLI**（Linux x64/ARM64、macOS ARM64）
 
 ```sh
-curl -fsSL https://github.com/ctxinf/mitmproxy-llm-better-view/releases/download/llm-better-view-gateway-v0.5.0/install.sh | bash
+curl -fsSL https://github.com/ctxinf/mitmproxy-llm-better-view/releases/download/llm-better-view-gateway-v0.6.0/install.sh | bash
 ~/.local/bin/llm-better-view-gateway
 ```
 
-Windows x64：[下载 ZIP](https://github.com/ctxinf/mitmproxy-llm-better-view/releases/tag/llm-better-view-gateway-v0.5.0)。
+Windows x64：[下载 ZIP](https://github.com/ctxinf/mitmproxy-llm-better-view/releases/tag/llm-better-view-gateway-v0.6.0)。
 
 **Docker**
 
@@ -44,6 +44,8 @@ docker compose up -d
 打开 <http://127.0.0.1:9090> 设置管理员密码，在 **Settings** 修改路由、登录和捕获上限。CLI 可设置 `--db`、`--listen`、`--port`；首次启动可用 `--no-auth` 或环境变量 `LLMV_ADMIN_PASSWORD`。TLS 参数见 `--help`。使用 `--base-path /gateway` 将界面和 API 部署在 `/gateway/` 下（默认：`/`），采用默认路由前缀时，客户端路径以 `/gateway/proxy/` 开头。
 
 默认数据库文件为 `llm-better-view-gateway-flows.sqlite`，保存在用户数据目录（Linux：`~/.local/share/llm-better-view-gateway/`；Docker：`/data/.local/share/llm-better-view-gateway/`）。已有数据库会继续使用。
+
+捕获异步且有全局内存上限。存储压力过大时可能截断或跳过捕获，转发仍继续；超过请求内存预算则返回 HTTP 503。指标见 **Settings → Database → Capture performance**，内存参数见 `--help`。高并发多 MiB 请求可考虑 `LLMV_CAPTURE_QUEUE_MIB=256`。
 
 捕获内容可能含敏感信息，数据库不加密。请只在可信网络使用。
 
